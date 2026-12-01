@@ -110,6 +110,6 @@ export async function POST(req: Request) {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Verification failed";
     console.error("[OTP verify error]", message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: "Verification failed. Please try again." }, { status: 500 });
   }
 }

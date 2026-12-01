@@ -304,4 +304,18 @@ describe('POST /api/otp/verify', () => {
     const other = await m.verify(json('/api/otp/verify', { email: EMAIL, code: '123456', purpose: PURPOSE }, '203.0.113.91'))
     expect(other.status).toBe(400)
   })
+
+  it('a server fault returns a fixed 500 body that never echoes the internal error', async () => {
+    const m = await load()
+    const { prisma } = (await import('@/lib/prisma')) as unknown as { prisma: { otpToken: { findMany: Mock } } }
+    const secret = 'JWT_SECRET environment variable is not set'
+    prisma.otpToken.findMany.mockRejectedValueOnce(new Error(secret))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const res = await m.verify(json('/api/otp/verify', { email: EMAIL, code: '123456', purpose: PURPOSE }, '203.0.113.95'))
+    logged.mockRestore()
+    expect(res.status).toBe(500)
+    const text = await res.text()
+    expect(text).not.toContain(secret)
+    expect(JSON.parse(text)).toEqual({ error: 'Verification failed. Please try again.' })
+  })
 })

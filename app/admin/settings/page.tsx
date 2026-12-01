@@ -1422,7 +1422,9 @@ export default function SettingsPage() {
                         It relies on outgoing email working. Use Test Connection below before you turn it on.
                       </li>
                     </ul>
-                    Click Save Email Settings below to apply the change.
+                    Applies to the contact section form, form pages and embedded forms. The contact block
+                    inside Flexible sections, the coverage map enquiry and the calculator quote request are
+                    not covered. Click Save Email Settings below to apply the change.
                   </div>
                 </div>
               </div>

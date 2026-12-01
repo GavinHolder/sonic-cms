@@ -114,4 +114,17 @@ describe('POST /api/otp/send', () => {
     )
     expect(res.status).toBe(429)
   })
+
+  it('a server fault returns a fixed 500 body that never echoes the internal error', async () => {
+    const m = await load()
+    const secret = 'Invalid login: 535 smtp.internal.example rejected user mailer'
+    m.email.sendOtpEmail.mockRejectedValueOnce(new Error(secret))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const res = await m.send(post({ email: 'legit@example.com', purpose: 'form-page' }, '203.0.113.85'))
+    logged.mockRestore()
+    expect(res.status).toBe(500)
+    const text = await res.text()
+    expect(text).not.toContain(secret)
+    expect(JSON.parse(text)).toEqual({ error: 'Could not send the code. Please try again.' })
+  })
 })

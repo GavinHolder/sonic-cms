@@ -82,6 +82,6 @@ export async function POST(req: Request) {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to send email";
     console.error("[OTP send error]", message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: "Could not send the code. Please try again." }, { status: 500 });
   }
 }
