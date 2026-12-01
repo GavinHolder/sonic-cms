@@ -1,11 +1,11 @@
 /**
  * GET  /api/settings/email — fetch current SMTP/email configuration (password masked) + appearance settings
- * POST /api/settings/email — save SMTP/email configuration (upserts each key) + appearance
+ * POST /api/settings/email — save SMTP/email configuration (upserts each key) + appearance (SUPER_ADMIN only)
  */
 
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
-import { requireAuth } from '@/lib/api-middleware'
+import { requireAuth, requireRole } from '@/lib/api-middleware'
 import { getEmailSettings, saveEmailSettings, DEFAULT_EMAIL_SETTINGS } from '@/lib/email-settings'
 import { EMAIL_CODE_REQUIRED_KEY } from '@/lib/email-code-gate'
 
@@ -38,9 +38,9 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ settings, emailAppearance })
 }
 
-/** POST — upsert each provided key into system_settings + save appearance */
+/** POST — upsert each provided key into system_settings + save appearance (SUPER_ADMIN) */
 export async function POST(req: NextRequest) {
-  const auth = requireAuth(req)
+  const auth = requireRole(req, 'SUPER_ADMIN')
   if (auth instanceof NextResponse) return auth
 
   const body = await req.json()

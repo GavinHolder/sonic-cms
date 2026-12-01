@@ -451,6 +451,11 @@ export default function SettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...emailSettings, emailAppearance }),
       });
+      if (res.status === 403) {
+        const data = await res.json().catch(() => null);
+        setEmailError(data?.error?.message || "Only a Super Admin can change email settings.");
+        return;
+      }
       if (!res.ok) throw new Error("Failed to save");
       setEmailSuccess("Email settings saved!");
     } catch {
@@ -479,7 +484,7 @@ export default function SettingsPage() {
         body: JSON.stringify(emailSettings),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Test failed");
+      if (!res.ok) throw new Error((typeof data.error === "string" ? data.error : data.error?.message) || "Test failed");
       setEmailSuccess(`Test email sent to ${emailSettings.admin_email}! Check your inbox.`);
     } catch (err: unknown) {
       setEmailError(err instanceof Error ? err.message : "Test failed");
@@ -1261,7 +1266,14 @@ export default function SettingsPage() {
               {emailError && (
                 <div className="alert alert-danger py-2 mb-3">{emailError}</div>
               )}
+              {userRole !== "SUPER_ADMIN" && (
+                <div className="alert alert-warning py-2 mb-3">
+                  Only a Super Admin can change email settings.
+                </div>
+              )}
 
+              {/* Non-SUPER_ADMIN: every input and button in this tab is disabled (saving is SUPER_ADMIN only) */}
+              <fieldset disabled={userRole !== "SUPER_ADMIN"}>
               <div className="card mb-4">
                 <div className="card-header fw-semibold">SMTP Server</div>
                 <div className="card-body">
@@ -1559,6 +1571,7 @@ export default function SettingsPage() {
                   )}
                 </button>
               </div>
+              </fieldset>
             </div>
           )}
 

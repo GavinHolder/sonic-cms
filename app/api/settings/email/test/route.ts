@@ -3,18 +3,20 @@
  * Test SMTP credentials by sending a test email using the provided config.
  * Uses the form values directly — does NOT require saving first.
  * If smtp_pass is the masked placeholder, falls back to the stored DB password.
+ * SUPER_ADMIN only: it sends mail to a caller-supplied address and can hand the stored
+ * password to a caller-supplied SMTP host.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
 import prisma from "@/lib/prisma";
-import { requireAuth } from "@/lib/api-middleware";
+import { requireRole } from "@/lib/api-middleware";
 import { renderEmailLayout, paragraph, kvRows, buildEmailTheme } from "@/lib/email/layout";
 import { resolveEmailLogo } from "@/lib/email/assets";
 import { getEmailSettings } from "@/lib/email-settings";
 
 export async function POST(req: NextRequest) {
-  const auth = requireAuth(req);
+  const auth = requireRole(req, "SUPER_ADMIN");
   if (auth instanceof NextResponse) return auth;
 
   try {
