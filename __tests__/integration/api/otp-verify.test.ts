@@ -178,7 +178,7 @@ describe('POST /api/otp/verify', () => {
     const code = await issue(m)
     const res = await m.verify(json('/api/otp/verify', { email: EMAIL, code, purpose: PURPOSE }))
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ ok: true })
+    expect(await res.json()).toMatchObject({ ok: true })
     expect(rows()[0].used).toBe(true)
   })
 

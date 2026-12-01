@@ -310,6 +310,7 @@ model OtpToken {
   purpose   String
   used      Boolean  @default(false)
   attempts  Int      @default(0)
+  proofUsedAt DateTime?
   expiresAt DateTime
   createdAt DateTime @default(now())
 

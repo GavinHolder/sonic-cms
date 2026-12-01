@@ -6,6 +6,7 @@ import type { CTASection, BackgroundColor, ButtonConfig } from "@/types/section"
 import type { FormField } from "@/types/page";
 import VerificationModal from "@/components/VerificationModal";
 import { readRateLimitMessage } from "@/lib/form-rate-limit-message";
+import { useEmailCodeRequired } from "@/lib/hooks/useEmailCodeRequired";
 import { resolveCtaFormFields, sectionBgImageLayerStyle, type SectionBgImageProps } from "@/lib/cta-defaults";
 import { createEntranceObserver, isEntranceVisible } from "@/lib/entrance-observer";
 import { preconnect, preinit } from "react-dom";
@@ -192,6 +193,8 @@ export default function CTAFooter({
   const [showVerification, setShowVerification] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  // Site-wide "require emailed code" switch (false unless the server says it is on).
+  const requireEmailCode = useEmailCodeRequired(!!formFields && formFields.length > 0);
 
   /** Update a single form field value */
   const handleFieldChange = (name: string, value: string) => {
@@ -226,7 +229,7 @@ export default function CTAFooter({
    * Called when OTP is verified — submits the collected form data to the API.
    * Shows the success state regardless of API response to avoid confusing the user.
    */
-  const handleOtpVerified = async (_method?: "email" | "keypad") => {
+  const handleOtpVerified = async (_method?: "email" | "keypad", proof?: string) => {
     setShowVerification(false);
     setSubmitError("");
     setSubmitting(true);
@@ -245,11 +248,23 @@ export default function CTAFooter({
           fields,
           userEmail,
           source: sectionName || "CTA Section",
+          // Only sent when the site requires the emailed code; otherwise the body is unchanged.
+          ...(requireEmailCode && proof ? { proof } : {}),
         }),
       });
       if (res.status === 429) {
         // Rate limited: the submission was NOT accepted — show the server's message, not success.
         setSubmitError(await readRateLimitMessage(res));
+        return;
+      }
+      if (requireEmailCode && !res.ok) {
+        // Emailed code required and the server refused: NOT accepted, so show its message, not success.
+        const refused = await res.json().catch(() => null);
+        setSubmitError(
+          typeof refused?.error === "string" && refused.error
+            ? refused.error
+            : "Verification required. Please verify your email address and try again."
+        );
         return;
       }
       setSubmitted(true);
@@ -652,6 +667,7 @@ export default function CTAFooter({
             onVerified={handleOtpVerified}
             email={verifyEmail}
             purpose="cta-form"
+            emailOnly={requireEmailCode}
             context="submit your enquiry"
           />
         );

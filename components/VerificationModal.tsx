@@ -20,13 +20,16 @@ function generateOtp(): string {
 export interface VerificationModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onVerified: (method: "email" | "keypad") => void;
+  /** `proof` is the server's proof of the emailed code (email method only); pass it to /api/forms/submit when the site requires the emailed code. */
+  onVerified: (method: "email" | "keypad", proof?: string) => void;
   /** Pre-fill email — also disables the email input if provided */
   email?: string;
   /** Purpose token passed to /api/otp/send — e.g. "cta-form" or "form-page" */
   purpose?: string;
   /** Action label shown in the header: "Verify to <context>" */
   context?: string;
+  /** Site requires the emailed code: offer the email method only (keypad not offered). Default false = unchanged. */
+  emailOnly?: boolean;
 }
 
 export default function VerificationModal({
@@ -36,6 +39,7 @@ export default function VerificationModal({
   email,
   purpose = "verification",
   context = "continue",
+  emailOnly = false,
 }: VerificationModalProps) {
   // Auto-select method based on screen width; re-evaluated each open
   const [method, setMethod] = useState<"email" | "keypad">("email");
@@ -83,6 +87,12 @@ export default function VerificationModal({
     setTimeLeft(TIMER_SECONDS);
     verifyingRef.current = false;
   }, [isOpen, email]);
+
+  // Emailed code required site-wide: always the email method, whatever the screen size.
+  // Declared after the reset above so it wins on open; does nothing unless emailOnly is set.
+  useEffect(() => {
+    if (isOpen && emailOnly) setMethod("email");
+  }, [isOpen, emailOnly]);
 
   // Resend cooldown countdown
   useEffect(() => {
@@ -195,7 +205,7 @@ export default function VerificationModal({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Verification failed");
-      onVerified("email");
+      onVerified("email", typeof data.proof === "string" ? data.proof : undefined);
     } catch (err: unknown) {
       setVerifyError(err instanceof Error ? err.message : "Verification failed");
       setDigits(["", "", "", "", "", ""]);
@@ -364,6 +374,7 @@ export default function VerificationModal({
                   </div>
                 )}
 
+                {!emailOnly && (
                 <div className="text-center mt-3 pt-3 border-top">
                   <button
                     type="button"
@@ -374,6 +385,7 @@ export default function VerificationModal({
                     No email access? Use keypad instead →
                   </button>
                 </div>
+                )}
               </div>
             ) : (
               /* ── Shuffled Keypad ── */

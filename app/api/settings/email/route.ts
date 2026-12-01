@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireAuth } from '@/lib/api-middleware'
 import { getEmailSettings, saveEmailSettings, DEFAULT_EMAIL_SETTINGS } from '@/lib/email-settings'
+import { EMAIL_CODE_REQUIRED_KEY } from '@/lib/email-code-gate'
 
 const ALLOWED_KEYS = [
   'smtp_host',
@@ -17,6 +18,8 @@ const ALLOWED_KEYS = [
   'smtp_secure',
   'admin_email',
   'seo_alert_email',
+  // Site-wide "Require emailed code on all forms" switch ("true" | "false"); read by lib/email-code-gate.ts
+  EMAIL_CODE_REQUIRED_KEY,
 ]
 
 /** GET — return all email settings; mask the SMTP password + appearance settings */

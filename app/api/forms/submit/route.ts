@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { enforceFormRateLimit } from "@/lib/form-rate-limit";
 import { resolveSubmissionRoute } from "@/lib/form-routing";
 import { postWebhook } from "@/lib/safe-webhook";
+import { consumeEmailCodeProof, isEmailCodeRequired } from "@/lib/email-code-gate";
 
 export async function POST(req: Request) {
   // Per-IP spam limit — must run before any body parsing, DB write, webhook call or email send.
@@ -17,10 +18,23 @@ export async function POST(req: Request) {
   if (limited) return limited;
 
   try {
-    const { fields, userEmail, source, emailTo, submitAction, webhookUrl, pageId } = await req.json();
+    const body = await req.json();
+    const { fields, userEmail, source, emailTo, submitAction, webhookUrl, pageId } = body;
 
     if (!fields || !userEmail) {
       return NextResponse.json({ error: "Missing fields or userEmail" }, { status: 400 });
+    }
+
+    // Site-wide "Require emailed code on all forms" switch (default OFF). While OFF the proof is
+    // never read. While ON the submission needs a valid, unused proof from /api/otp/verify for
+    // this email; every failure gets the same answer, with no detail on why.
+    if (await isEmailCodeRequired()) {
+      if (!(await consumeEmailCodeProof(body?.proof, userEmail))) {
+        return NextResponse.json(
+          { error: "Verification required. Please verify your email address and try again.", code: "VERIFICATION_REQUIRED" },
+          { status: 403 }
+        );
+      }
     }
 
     let status = "received";

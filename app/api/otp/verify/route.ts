@@ -14,7 +14,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { checkRateLimit, resolveClientIp } from "@/lib/rate-limit";
 import { FORM_RATE_LIMITED_MESSAGE } from "@/lib/form-rate-limit-message";
-import { OTP_MAX_ATTEMPTS, otpCodeMatches } from "@/lib/otp-code";
+import { OTP_MAX_ATTEMPTS, createOtpProof, otpCodeMatches } from "@/lib/otp-code";
 
 /** One response for wrong code / unknown identifier / expired / used / locked out (no enumeration). */
 function invalidCode() {
@@ -78,6 +78,8 @@ export async function POST(req: Request) {
     });
 
     let matchedId: string | null = null;
+    let matchedEmail = "";
+    let matchedPurpose = "";
     for (const token of live) {
       // Claim one attempt atomically BEFORE comparing; skip the token if it just hit the cap.
       const claimed = await prisma.otpToken.updateMany({
@@ -87,6 +89,8 @@ export async function POST(req: Request) {
       if (claimed.count !== 1) continue;
       if (otpCodeMatches(token.code, code, token.email, token.purpose) && matchedId === null) {
         matchedId = token.id;
+        matchedEmail = token.email;
+        matchedPurpose = token.purpose;
       }
     }
 
@@ -99,7 +103,10 @@ export async function POST(req: Request) {
     });
     if (consumed.count !== 1) return invalidCode();
 
-    return NextResponse.json({ ok: true });
+    // `proof` is additive: /api/forms/submit only looks at it when the site-wide
+    // "require emailed code" switch is on (lib/email-code-gate.ts). Bound to this token row.
+    const proof = createOtpProof({ tokenId: matchedId, email: matchedEmail, purpose: matchedPurpose });
+    return NextResponse.json({ ok: true, proof });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Verification failed";
     console.error("[OTP verify error]", message);

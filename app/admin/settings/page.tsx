@@ -151,6 +151,7 @@ export default function SettingsPage() {
     smtp_secure: "false",
     admin_email: "",
     seo_alert_email: "",
+    forms_require_email_code: "false",
   });
   const [emailSaving, setEmailSaving] = useState(false);
   const [emailSuccess, setEmailSuccess] = useState<string | null>(null);
@@ -1383,6 +1384,45 @@ export default function SettingsPage() {
                   />
                   <div className="form-text">
                     Where SEO regression alerts are sent. Leave blank to use the Admin Email.
+                  </div>
+                </div>
+              </div>
+
+              <div className="card mb-4">
+                <div className="card-header fw-semibold">Form Verification</div>
+                <div className="card-body">
+                  <div className="form-check form-switch mb-2">
+                    <input
+                      type="checkbox"
+                      className="form-check-input"
+                      id="forms-require-email-code"
+                      aria-describedby="forms-require-email-code-help"
+                      checked={emailSettings.forms_require_email_code === "true"}
+                      onChange={(e) =>
+                        setEmailSettings({
+                          ...emailSettings,
+                          forms_require_email_code: e.target.checked ? "true" : "false",
+                        })
+                      }
+                    />
+                    <label className="form-check-label" htmlFor="forms-require-email-code">
+                      Require emailed code on all forms
+                    </label>
+                  </div>
+                  <div className="form-text" id="forms-require-email-code-help">
+                    Off by default. When this is on:
+                    <ul className="mb-0 mt-1 ps-3">
+                      <li>Every form needs a code that is emailed to the visitor before it can be sent.</li>
+                      <li>The keypad check is turned off.</li>
+                      <li>
+                        Forms without an email field, including embedded forms on custom HTML pages,
+                        will not be able to submit.
+                      </li>
+                      <li>
+                        It relies on outgoing email working. Use Test Connection below before you turn it on.
+                      </li>
+                    </ul>
+                    Click Save Email Settings below to apply the change.
                   </div>
                 </div>
               </div>

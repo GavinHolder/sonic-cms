@@ -155,7 +155,7 @@
         .then(function (data) {
           if (data.ok) {
             close();
-            onVerified();
+            onVerified(data.proof);
           } else {
             setErr(data.error || 'Invalid code. Try again.');
             submit.disabled = false;
@@ -266,17 +266,20 @@
       // Pass the page slug (from URL) so the backend can log the submission against the page
       var slug = window.location.pathname.replace(/^\//, '') || source;
 
-      function doSubmit() {
+      function doSubmit(proof) {
+        var payload = {
+          fields:       fields,
+          userEmail:    email || 'no-reply@standalone',
+          source:       slug,
+          emailTo:      emailTo,
+          submitAction: 'email',
+        };
+        // Only sent when the site requires the emailed code; otherwise the body is unchanged.
+        if (requireEmailCode && typeof proof === 'string') payload.proof = proof;
         fetch('/api/forms/submit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields:       fields,
-            userEmail:    email || 'no-reply@standalone',
-            source:       slug,
-            emailTo:      emailTo,
-            submitAction: 'email',
-          }),
+          body: JSON.stringify(payload),
         })
           .then(function (r) { return r.json(); })
           .then(function (data) {
@@ -290,6 +293,12 @@
             // Network failure — show success to avoid confusing double-submit
             replaceWithSuccess(form, successMsg);
           });
+      }
+
+      if (requireEmailCode && !email) {
+        // The site requires an emailed code and this form has no email address to send one to.
+        showFormError(form, 'This form cannot be sent because it has no email address field to verify. Please contact us another way.');
+        return;
       }
 
       if (email) {
@@ -317,9 +326,21 @@
 
   // ── Bootstrap ──────────────────────────────────────────────────────────────
 
+  // Site-wide "Require emailed code on all forms" switch. Stays false (unchanged behaviour)
+  // unless the server says it is on; the server enforces it either way.
+  var requireEmailCode = false;
+
+  function loadEmailCodeFlag() {
+    fetch('/api/features/public')
+      .then(function (r) { return r.json(); })
+      .then(function (data) { if (data && data.requireEmailCode === true) requireEmailCode = true; })
+      .catch(function () {});
+  }
+
   function init() {
     var forms = document.querySelectorAll('[data-cms-form]');
     for (var i = 0; i < forms.length; i++) wireForm(forms[i]);
+    if (forms.length) loadEmailCodeFlag();
   }
 
   if (document.readyState === 'loading') {

@@ -10,6 +10,7 @@ import type { PageConfig, PDFPageConfig, FormPageConfig } from "@/types/page";
 import type { SectionConfig } from "@/types/section";
 import VerificationModal from "@/components/VerificationModal";
 import { readRateLimitMessage } from "@/lib/form-rate-limit-message";
+import { useEmailCodeRequired } from "@/lib/hooks/useEmailCodeRequired";
 
 const FlexibleSectionRenderer = dynamic(
   () => import("@/components/sections/FlexibleSectionRenderer"),
@@ -254,6 +255,8 @@ function FormPageRenderer({ page }: { page: FormPageConfig }) {
 
   /** OTP flow state — email triggers modal, pendingFormData holds snapshot for post-OTP submit */
   const [otpEmail, setOtpEmail] = useState<string | null>(null);
+  // Site-wide "require emailed code" switch (false unless the server says it is on).
+  const requireEmailCode = useEmailCodeRequired();
   const [pendingFormData, setPendingFormData] = useState<Record<string, string>>({});
 
   /** Update a single field value in formData */
@@ -310,7 +313,7 @@ function FormPageRenderer({ page }: { page: FormPageConfig }) {
    * Called by OtpVerificationModal when the user enters the correct OTP.
    * Posts the pending form data to /api/forms/submit.
    */
-  const handleOtpVerified = async (_method?: "email" | "keypad") => {
+  const handleOtpVerified = async (_method?: "email" | "keypad", proof?: string) => {
     setOtpEmail(null);
     setSubmitError("");
     setIsSubmitting(true);
@@ -332,11 +335,23 @@ function FormPageRenderer({ page }: { page: FormPageConfig }) {
           emailTo: submitConfig?.emailTo || undefined,
           submitAction: submitConfig ? page.submitAction : "email",
           webhookUrl: submitConfig?.webhookUrl || undefined,
+          // Only sent when the site requires the emailed code; otherwise the body is unchanged.
+          ...(requireEmailCode && proof ? { proof } : {}),
         }),
       });
       if (res.status === 429) {
         // Rate limited: the submission was NOT accepted — show the server's message, not success.
         setSubmitError(await readRateLimitMessage(res));
+        return;
+      }
+      if (requireEmailCode && !res.ok) {
+        // Emailed code required and the server refused: NOT accepted, so show its message, not success.
+        const refused = await res.json().catch(() => null);
+        setSubmitError(
+          typeof refused?.error === "string" && refused.error
+            ? refused.error
+            : "Verification required. Please verify your email address and try again."
+        );
         return;
       }
       setSubmitted(true);
@@ -483,6 +498,7 @@ function FormPageRenderer({ page }: { page: FormPageConfig }) {
         onVerified={handleOtpVerified}
         email={otpEmail ?? undefined}
         purpose="form-page"
+        emailOnly={requireEmailCode}
         context="submit your form"
       />
     </div>
