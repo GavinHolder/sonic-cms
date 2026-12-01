@@ -206,7 +206,6 @@ describe('public reads stay anonymous', () => {
 
   it('GET /api/site-config works without a cookie', async () => {
     const res = await siteConfigGET()
-    // TODO(phase2): assert credential fields absent once GET selects public columns
     expect(res.status).toBe(200)
   })
 })
@@ -264,5 +263,67 @@ describe('site-config write payload', () => {
     expect(res.status).toBe(200)
     expect(upsertArgs().update).toEqual(body)
     expect(upsertArgs().create).toEqual({ id: 'singleton', ...body })
+  })
+})
+
+// ── site-config: what a response is allowed to contain ───────────────────────
+
+describe('site-config response never carries Google credentials', () => {
+  const CREDENTIAL_KEYS = ['googleClientId', 'googleClientSecret', 'googleRedirectUri', 'googleMapsApiKey']
+  // JSON-safe values only, so the body can be deep-compared after the round trip through JSON.
+  const PUBLIC_FIELDS = {
+    id: 'singleton',
+    companyName: 'Acme',
+    tagline: null,
+    logoUrl: '/uploads/logo.png',
+    phone: '+27 00 000 0000',
+    navbarStyle: 'tall',
+    homePage: 'about',
+    showRegulatory: true,
+    heroFullNavbar: false,
+    futureColumn: 7,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+  const ROW = {
+    ...PUBLIC_FIELDS,
+    googleClientId: 'row-client-id',
+    googleClientSecret: 'row-client-secret',
+    googleRedirectUri: 'https://example.test/callback',
+    googleMapsApiKey: 'row-maps-key',
+  }
+
+  function writeRequest(method: string): NextRequest {
+    return new NextRequest('http://localhost/api/site-config', {
+      method,
+      headers: { 'content-type': 'application/json', cookie: cookieFor(UserRole.SUPER_ADMIN) },
+      body: JSON.stringify({ tagline: 'x' }),
+    })
+  }
+
+  const RESPONDERS = [
+    ['GET', () => siteConfigGET()],
+    ['PUT', () => siteConfigPUT(writeRequest('PUT'))],
+    ['PATCH', () => siteConfigPATCH(writeRequest('PATCH'))],
+  ] as const
+
+  it.each(RESPONDERS)('%s omits every credential key and returns every other field unchanged', async (_method, call) => {
+    const row = { ...ROW }
+    db.siteConfig.upsert.mockResolvedValue(row)
+    const res = await call()
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.success).toBe(true)
+    for (const key of CREDENTIAL_KEYS) expect(json.data).not.toHaveProperty(key)
+    expect(json.data).toEqual(PUBLIC_FIELDS)
+    expect(JSON.stringify(json)).not.toContain('row-client-secret')
+    // The row object handed back by Prisma is not mutated.
+    expect(row).toEqual(ROW)
+  })
+
+  it.each(RESPONDERS)('%s passes a non-object row through untouched', async (_method, call) => {
+    db.siteConfig.upsert.mockResolvedValue(null)
+    const res = await call()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, data: null })
   })
 })

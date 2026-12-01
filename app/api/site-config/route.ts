@@ -25,6 +25,19 @@ function toWritePayload(body: any): any {
   return Object.fromEntries(Object.entries(body).filter(([key]) => !blocked.has(key)));
 }
 
+/**
+ * Build the SiteConfig RESPONSE body from a row WITHOUT mutating it.
+ * GET here is public, and no consumer of this response reads the Google credential columns
+ * (Settings > Google reads them, masked, from GET /api/settings/google; the server reads them
+ * via lib/google-credentials.ts). They are dropped from every response of this route, for every
+ * role. Every other column passes through unchanged; a non-object is returned untouched.
+ */
+function toResponseData(config: any): any {
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) return config;
+  const hidden = new Set<string>(GOOGLE_CREDENTIAL_KEYS);
+  return Object.fromEntries(Object.entries(config).filter(([key]) => !hidden.has(key)));
+}
+
 export async function GET() {
   try {
     const config = await prisma.siteConfig.upsert({
@@ -32,7 +45,7 @@ export async function GET() {
       create: { id: SINGLETON_ID },
       update: {},
     });
-    return NextResponse.json({ success: true, data: config });
+    return NextResponse.json({ success: true, data: toResponseData(config) });
   } catch (error) {
     console.error('Failed to fetch site config:', error);
     return NextResponse.json({ success: false, error: 'Failed to fetch config' }, { status: 500 });
@@ -51,7 +64,7 @@ export async function PUT(request: NextRequest) {
       update: payload,
     });
     if ('homePage' in body) revalidateTag('homepage-config', 'max');
-    return NextResponse.json({ success: true, data: config });
+    return NextResponse.json({ success: true, data: toResponseData(config) });
   } catch (error) {
     console.error('Failed to update site config:', error);
     return NextResponse.json({ success: false, error: 'Failed to update config' }, { status: 500 });
@@ -71,7 +84,7 @@ export async function PATCH(request: NextRequest) {
       update: payload,
     });
     if ('homePage' in body) revalidateTag('homepage-config', 'max');
-    return NextResponse.json({ success: true, data: config });
+    return NextResponse.json({ success: true, data: toResponseData(config) });
   } catch (error) {
     console.error('Failed to patch site config:', error);
     return NextResponse.json({ success: false, error: 'Failed to update config' }, { status: 500 });
