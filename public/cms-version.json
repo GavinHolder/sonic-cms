@@ -1,15 +1,11 @@
 {
-  "version": "1.77.0",
+  "version": "1.77.1",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-01",
   "changelog": {
-    "features": [
-      "Settings > Email & SMTP: optional site-wide switch \"Require emailed code on all forms\" (off by default)"
-    ],
+    "features": [],
     "bugfixes": [
-      "Emailed verification codes are generated securely, stored hashed, and stop working after five wrong attempts",
-      "Uploaded-file addresses that point outside the uploads folder are rejected",
-      "The public site settings response no longer includes Google credential fields"
+      "Only a Super Admin can save Email & SMTP settings or send a test email; other roles see the tab read-only"
     ],
     "breaking": []
   }

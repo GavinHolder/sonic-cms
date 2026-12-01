@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-01] v1.77.1 — Email settings restricted to Super Admin
+
+### Fixed
+- Only a Super Admin can save Email & SMTP settings or send a test email. Other roles see the tab read-only with a notice.
+
+---
+
 ## [2026-12-01] v1.77.0 — Emailed-code hardening, uploads path check, optional code requirement for all forms
 
 ### Added
