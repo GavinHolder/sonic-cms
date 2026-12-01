@@ -18,6 +18,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getEmailConfig, sendOtpEmail } from "@/lib/email";
 import { enforceFormRateLimit } from "@/lib/form-rate-limit";
+import { generateOtpCode, hashOtpCode } from "@/lib/otp-code";
 
 /** Single syntactically-valid address, no separators/newlines (header-injection + multi-recipient guard) — same shape as app/api/contact/route.ts's EMAIL_RE. */
 const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
@@ -65,11 +66,14 @@ export async function POST(req: Request) {
       );
     }
 
-    // Generate 6-digit OTP
-    const code = String(Math.floor(100000 + Math.random() * 900000));
+    // Generate 6-digit OTP (CSPRNG). Only a keyed hash is stored — the plain code exists
+    // solely in the email (see lib/otp-code.ts).
+    const code = generateOtpCode();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    await prisma.otpToken.create({ data: { email: normalizedEmail, code, purpose, expiresAt } });
+    await prisma.otpToken.create({
+      data: { email: normalizedEmail, code: hashOtpCode(code, normalizedEmail, purpose), purpose, expiresAt },
+    });
 
     const cfg = await getEmailConfig();
     await sendOtpEmail(normalizedEmail, code, cfg);

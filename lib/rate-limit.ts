@@ -41,6 +41,9 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   // Public form endpoints (/api/forms/submit, /api/contact): 5 submissions per 10 minutes per IP per endpoint.
   // Override at runtime with FORM_RATE_LIMIT_MAX / FORM_RATE_LIMIT_WINDOW_SEC (positive integers).
   form:    { max: 5,   windowSec: 600 },
+  // /api/otp/verify: per-IP ceiling on code checks. The per-code cap (5 tries, lib/otp-code.ts)
+  // is the real brute-force control; this only bounds how fast one client can hammer the endpoint.
+  otpVerify: { max: 20, windowSec: 600 },
 }
 
 function positiveInt(raw: string | undefined, fallback: number): number {

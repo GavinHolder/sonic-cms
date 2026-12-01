@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createReadStream, existsSync, statSync } from "fs";
-import { join, extname } from "path";
+import { join, extname, resolve, isAbsolute, sep, win32 } from "path";
 import { Readable } from "stream";
 
 /**
@@ -27,7 +27,28 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> }
 ) {
   const { path: segments } = await params;
+
+  // Path traversal guard: never serve anything outside public/uploads. Segments arrive
+  // URL-decoded, so "%2e%2e", "%2f", "%5c" and "%00" show up here as "..", "/", "\" and NUL.
+  if (
+    segments.some(
+      (s) =>
+        typeof s !== "string" ||
+        s.includes("\0") ||
+        s.includes("\\") ||
+        isAbsolute(s) ||
+        win32.isAbsolute(s)
+    )
+  ) {
+    return new NextResponse(null, { status: 400 });
+  }
+
   const filePath = join(process.cwd(), "public", "uploads", ...segments);
+
+  const uploadsRoot = resolve(process.cwd(), "public", "uploads");
+  if (!resolve(filePath).startsWith(uploadsRoot + sep)) {
+    return new NextResponse(null, { status: 400 });
+  }
 
   if (!existsSync(filePath)) {
     return new NextResponse(null, { status: 404 });

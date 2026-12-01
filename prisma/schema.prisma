@@ -309,6 +309,7 @@ model OtpToken {
   code      String
   purpose   String
   used      Boolean  @default(false)
+  attempts  Int      @default(0)
   expiresAt DateTime
   createdAt DateTime @default(now())
 
