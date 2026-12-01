@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-01] v1.77.0 — Emailed-code hardening, uploads path check, optional code requirement for all forms
+
+### Added
+- Settings > Email & SMTP: optional site-wide switch "Require emailed code on all forms" (off by default). When on, the form submit route refuses submissions without a verified emailed code, the keypad check is not offered, and forms without an email field cannot submit.
+
+### Fixed
+- Emailed verification codes are generated securely, stored hashed, and stop working after five wrong attempts.
+- Uploaded-file addresses that point outside the uploads folder are rejected.
+- The public site settings response no longer includes Google credential fields.
+
+### Notes
+- Adds two columns to the emailed-code table (`attempts`, `proofUsedAt`), applied by the database sync at container start. Confirm that step succeeded after updating; codes emailed before the update must be requested again.
+
+---
+
 ## [2026-11-27] v1.76.0 — Hero light slides and tabs, contact section design settings, coverage lead form
 
 ### Added

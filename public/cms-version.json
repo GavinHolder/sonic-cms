@@ -1,22 +1,15 @@
 {
-  "version": "1.76.0",
+  "version": "1.77.0",
   "upstreamVersion": "1.72.0",
-  "date": "2026-11-27",
+  "date": "2026-12-01",
   "changelog": {
     "features": [
-      "Hero Carousel: light slides (dark navbar and controls), a per-slide facts row, and slide tabs with a progress line",
-      "Contact section (CTA, Contact Form style): optional Design tab for card, colours, fonts, contact tiles, form panel, fields and button",
-      "Contact section: eyebrow, heading accent line, contact details, form hint, button text and half-width fields are editable",
-      "Animated backgrounds: Fibre network and Signal mast line-art presets"
+      "Settings > Email & SMTP: optional site-wide switch \"Require emailed code on all forms\" (off by default)"
     ],
     "bugfixes": [
-      "Coverage map: the Get connected form shows errors beside the button, requires name, email and phone, and is rate-limited",
-      "Reloading a page after using a section link now starts at the top instead of jumping to that section",
-      "Section template links to a home-page section scroll within the landing-page preview",
-      "Saving the contact section no longer removes its phone, email and address",
-      "Form Inbox CSV export neutralises spreadsheet formulas in headers and cells",
-      "Pricing cards no longer show one card per page after the section remounts",
-      "Email logo is sharp in mail clients"
+      "Emailed verification codes are generated securely, stored hashed, and stop working after five wrong attempts",
+      "Uploaded-file addresses that point outside the uploads folder are rejected",
+      "The public site settings response no longer includes Google credential fields"
     ],
     "breaking": []
   }
