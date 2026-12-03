@@ -198,6 +198,69 @@ export function noticePlaceTitle(names: readonly string[]): string {
   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
 }
 
+// ── The thread: one incident, its updates underneath ────────────────────────
+
+/** The word on the badge of every message after the first. Carries the meaning, so colour is never the only cue. */
+export type ThreadLabel = "UPDATE" | "RESOLVED";
+
+/** What the rule needs: works for stored notices, the public shape and the public page alike. */
+export interface ThreadEntry { at: string; closing?: true }
+
+export interface NoticeThreadItem<E> { entry: E; label: ThreadLabel }
+
+export interface NoticeThread<E> {
+  /** The first (oldest) message: what the incident was opened with. Never labelled. */
+  opening: E;
+  /** Every later message that is not the closing one, oldest first. */
+  updates: E[];
+  /** The closing message of a closed notice, or null. */
+  closing: E | null;
+  /** `updates` then `closing`, oldest first, each with the word for its badge. */
+  items: NoticeThreadItem<E>[];
+}
+
+/**
+ * THE one rule for how a notice's messages are shown: the first message, then
+ * its updates underneath, then the closing message. Used by the public status
+ * page, the admin list and the Telegram bot, so the three can never disagree.
+ *
+ * ASSUMPTIONS:
+ * 1. Entries are stored oldest first (every write appends) with server-stamped
+ *    times. They are still put in time order here (ties keep their stored order),
+ *    so a list that arrives newest first gives the same thread.
+ * 2. A closed notice (status "resolved") always ends with its closing message:
+ *    closing appends it and nothing can be added while the notice is closed.
+ *
+ * RULES:
+ * - No entries → null.
+ * - Opening = the oldest entry. It is never the closing message: a closed notice
+ *   with a single entry has an opening and no closing.
+ * - Closing = only on a closed notice with two or more entries: the entry flagged
+ *   `closing`, or the newest entry when no flag is present (visitors are never
+ *   sent the flag). It is always placed last.
+ * - On an open notice nothing is the closing message: one left from before a
+ *   reopen reads as an ordinary update.
+ *
+ * FAILURE MODES:
+ * - Unreadable time → that entry keeps its stored position against its neighbours.
+ */
+export function noticeThread<E extends ThreadEntry>(notice: { status: NoticeStatus; entries: readonly E[] }): NoticeThread<E> | null {
+  const ordered = notice.entries
+    .map((entry, index) => ({ entry, index, ms: Date.parse(entry.at) }))
+    .sort((a, b) => (Number.isNaN(a.ms) || Number.isNaN(b.ms) ? 0 : a.ms - b.ms) || a.index - b.index)
+    .map((item) => item.entry);
+  if (ordered.length === 0) return null;
+  const [opening, ...later] = ordered;
+  const closing =
+    notice.status === "resolved" && later.length > 0
+      ? later.find((entry) => entry.closing === true) ?? later[later.length - 1]
+      : null;
+  const updates = later.filter((entry) => entry !== closing);
+  const items: NoticeThreadItem<E>[] = updates.map((entry) => ({ entry, label: "UPDATE" as const }));
+  if (closing !== null) items.push({ entry: closing, label: "RESOLVED" });
+  return { opening, updates, closing, items };
+}
+
 // ── Maintenance phase ───────────────────────────────────────────────────────
 
 export type MaintenancePhase = "scheduled" | "in_progress" | "overdue" | "completed";
@@ -427,7 +490,7 @@ export function addNoticeEntry(notices: Notice[], noticeId: string, text: string
   const found = notices.find((n) => n.id === noticeId);
   if (!found) return NOT_FOUND;
   if (found.status === "resolved") {
-    return { ok: false, code: "INVALID", message: "This update is closed. Reopen it to add a follow-up." };
+    return { ok: false, code: "INVALID", message: "This update is closed. Reopen it to add an update." };
   }
   // The closing message (at most one) does not count towards the limit.
   if (found.entries.filter((e) => !e.closing).length >= MAX_ENTRIES_PER_NOTICE) {

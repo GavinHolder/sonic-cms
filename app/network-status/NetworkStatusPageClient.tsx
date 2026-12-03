@@ -13,6 +13,7 @@ import {
   cardMatchesService,
   heroColoursFor,
   unknownStatus,
+  updateCountLabel,
   type NetworkState,
   type NetworkStatus,
   type StatusCard,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/network-status";
 import { useNetworkStatus } from "@/components/layout/useNetworkStatus";
 import LocalTime, { useHydrated } from "@/components/network-status/LocalTime";
+import IncidentThread from "./IncidentThread";
 import styles from "./network-status.module.css";
 
 const REFRESH_SECONDS = 30;
@@ -42,9 +44,19 @@ function Icon({ symbol, className }: { symbol: StatusSymbol; className?: string 
 /** Same path as the public coverage map page (lib/coverage-areas.ts is server only, so it is not imported here). */
 const COVERAGE_PAGE_PATH = "/coverage";
 
-function IncidentCard({ card, coverageEnabled }: { card: StatusCard; coverageEnabled: boolean }) {
+interface IncidentCardProps {
+  card: StatusCard;
+  coverageEnabled: boolean;
+  /** Whether every update of this incident is shown (see the page's expandedCards). */
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+function IncidentCard({ card, coverageEnabled, expanded, onToggle }: IncidentCardProps) {
   const hydrated = useHydrated();
   const planned = card.window;
+  const thread = card.thread;
+  const updateCount = thread === null ? "" : updateCountLabel(thread.updates.length);
   return (
     <article className={styles.card}>
       <header className={styles.cardHead}>
@@ -65,9 +77,16 @@ function IncidentCard({ card, coverageEnabled }: { card: StatusCard; coverageEna
             )}
           </p>
         )}
+        {thread !== null && (
+          <p className={styles.threadMeta}>
+            {updateCount}
+            {hydrated && <>{updateCount !== "" ? " · opened " : "Opened "}<LocalTime iso={thread.opening.at} /></>}
+          </p>
+        )}
       </header>
       <div className={styles.cardBody}>
-        {card.entries.map((entry, i) => (
+        {/* A staff-written notice shows as a thread; an incident from monitoring alone keeps its single message. */}
+        {thread !== null ? <IncidentThread thread={thread} expanded={expanded} onToggle={onToggle} /> : card.entries.map((entry, i) => (
           <div className={styles.entry} key={i}>
             <span className={styles.entryTime}>
               {entry.at !== null ? <LocalTime iso={entry.at} /> : entry.timeLabel}
@@ -98,6 +117,16 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
   const { status: live, isLoading, isError } = useNetworkStatus(true, REFRESH_SECONDS, initialStatus, true);
   const [tab, setTab] = useState<StatusTab>("outages");
   const [picked, setPicked] = useState<string | null>(null);
+  // Incidents whose earlier updates the visitor opened, by card key (the notice id).
+  // Kept here rather than in the card so the 30-second refresh, a tab change or a
+  // filter change never folds an incident back up.
+  const [expandedCards, setExpandedCards] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const toggleCard = (key: string) =>
+    setExpandedCards((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const pageRef = useRef<HTMLElement>(null);
   const heroRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<StatusTab, HTMLButtonElement | null>>>({});
@@ -236,7 +265,15 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
             </div>
 
             {!isLoading && !unavailable && cards.length > 0 ? (
-              cards.map((card) => <IncidentCard card={card} key={card.key} coverageEnabled={status.coverageEnabled === true} />)
+              cards.map((card) => (
+                <IncidentCard
+                  card={card}
+                  key={card.key}
+                  coverageEnabled={status.coverageEnabled === true}
+                  expanded={expandedCards.has(card.key)}
+                  onToggle={() => toggleCard(card.key)}
+                />
+              ))
             ) : (
               <div className={styles.empty} style={toneColour(emptySymbol === "tick" ? "ok" : "neutral")}>
                 <Icon symbol={emptySymbol} className={styles.emptyIcon} />

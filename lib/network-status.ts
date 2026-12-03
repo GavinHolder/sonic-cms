@@ -28,12 +28,14 @@ import {
   noticeLevel,
   noticePlaceRows,
   noticePlaceTitle,
+  noticeThread,
   noticeTypeLabel,
   sanitisePublicNotices,
   serviceKey,
   type NoticeLevel,
   type NoticePlaceRow,
   type PublicNotice,
+  type ThreadLabel,
 } from "@/lib/status-notices";
 import { isSiteNoticeStyle, sanitiseBanner, type BannerItem, type SiteNoticeStyle } from "@/lib/site-notices";
 
@@ -573,6 +575,63 @@ export interface StatusCard {
   window: { start: string | null; end: string | null } | null;
   /** Newest first. */
   entries: StatusCardEntry[];
+  /**
+   * A staff-written notice as its first message with its updates underneath
+   * (see noticeThread). Null for an incident that only the monitoring feed reported.
+   */
+  thread: StatusCardThread | null;
+}
+
+export interface StatusCardUpdate {
+  text: string;
+  /** ISO time, shown in the viewer's time zone. */
+  at: string;
+  /** The word on the badge: "UPDATE", or "RESOLVED" for the closing message. */
+  label: ThreadLabel;
+}
+
+export interface StatusCardThread {
+  /** The message the incident was opened with. */
+  opening: { text: string; at: string };
+  /** Every later message, oldest first. The closing message, when there is one, is last. */
+  updates: StatusCardUpdate[];
+  /** How many of the newest updates show before "Show N earlier updates" is pressed. */
+  collapsedCount: number;
+}
+
+/** Updates shown before the visitor asks for the rest: on a current incident, and on an ended one. */
+export const THREAD_UPDATES_SHOWN_OPEN = 2;
+export const THREAD_UPDATES_SHOWN_ENDED = 1;
+
+/**
+ * Which updates of a card's thread show right now: all of them when expanded,
+ * otherwise only the newest `collapsedCount`. `hidden` is how many earlier ones
+ * are held back (0 means there is nothing to expand).
+ */
+export function visibleThreadUpdates(thread: StatusCardThread, expanded: boolean): { hidden: number; shown: StatusCardUpdate[] } {
+  const hideable = Math.max(0, thread.updates.length - Math.max(1, thread.collapsedCount));
+  if (expanded || hideable === 0) return { hidden: hideable, shown: thread.updates };
+  return { hidden: hideable, shown: thread.updates.slice(hideable) };
+}
+
+/** "Show 1 earlier update" / "Show 3 earlier updates". */
+export function earlierUpdatesLabel(hidden: number): string {
+  return `Show ${hidden} earlier ${hidden === 1 ? "update" : "updates"}`;
+}
+
+/** "1 update" / "4 updates"; empty for none (the count is then left out). */
+export function updateCountLabel(count: number): string {
+  return count <= 0 ? "" : `${count} ${count === 1 ? "update" : "updates"}`;
+}
+
+function cardThread(notice: PublicNotice, ended: boolean): StatusCardThread | null {
+  const thread = noticeThread(notice);
+  if (thread === null) return null;
+  return {
+    opening: { text: thread.opening.text, at: thread.opening.at },
+    updates: thread.items.map((item) => ({ text: item.entry.text, at: item.entry.at, label: item.label })),
+    collapsedCount: ended ? THREAD_UPDATES_SHOWN_ENDED : THREAD_UPDATES_SHOWN_OPEN,
+  };
 }
 
 export type StatusView = Record<StatusTab, StatusCard[]>;
@@ -686,6 +745,7 @@ export function buildStatusView(status: NetworkStatus, now: string | number = st
             ? { start: notice.scheduledStart, end: notice.scheduledEnd }
             : null,
         entries: [...notice.entries].reverse().map((e) => ({ text: e.text, at: e.at, timeLabel: null })),
+        thread: cardThread(notice, place.tab === "resolved"),
       },
     });
   }
@@ -698,7 +758,7 @@ export function buildStatusView(status: NetworkStatus, now: string | number = st
   const groupState = new Map(status.groups.map((g) => [serviceKey(g.name), g.state]));
   const feedCard = (key: string, service: string, stateLine: string, look: { tone: StatusTone; symbol: StatusSymbol }, entry: StatusCardEntry): StatusCard => ({
     key, source: "feed", services: [service], general: false, title: service, where: [], stateLine,
-    tone: look.tone, symbol: look.symbol, phaseLabel: null, window: null, entries: [entry],
+    tone: look.tone, symbol: look.symbol, phaseLabel: null, window: null, entries: [entry], thread: null,
   });
 
   status.activeIncidents.forEach((incident, i) => {

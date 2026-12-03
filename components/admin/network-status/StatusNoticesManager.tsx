@@ -32,7 +32,7 @@ async function fetchNotices(): Promise<Load> {
 }
 
 /**
- * Admin → Network Status Updates: post, follow up, close, reopen and delete the
+ * Admin → Network Status Updates: post, add updates to, close, reopen and delete the
  * staff-written notices shown on the public status page. Must be rendered inside
  * AdminLayout (for toasts).
  */
@@ -97,7 +97,7 @@ export default function StatusNoticesManager() {
   const remove = async (notice: Notice) => {
     const yes = await confirm({
       title: "Delete this update?",
-      message: "Visitors will no longer see it, including its follow-ups. This cannot be undone.",
+      message: "Visitors will no longer see it, including its updates. This cannot be undone.",
       confirmText: "Delete",
       variant: "danger",
     });

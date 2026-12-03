@@ -8,6 +8,7 @@ import {
   STATUS_TAB_LABELS,
   buildStatusView,
   cardMatchesService,
+  earlierUpdatesLabel,
   heroColoursFor,
   heroInkFor,
   knownServiceNames,
@@ -15,6 +16,8 @@ import {
   normaliseExtraServices,
   noticeState,
   parseNetworkStatus,
+  updateCountLabel,
+  visibleThreadUpdates,
   worseState,
   type NetworkStatus,
 } from "@/lib/network-status";
@@ -419,5 +422,79 @@ describe("hero text colour", () => {
       expect(ink?.contrast).toBeGreaterThanOrEqual(4.5);
       expect(ink?.text).toBe(colours.text);
     }
+  });
+});
+
+describe("buildStatusView: updates shown under their incident", () => {
+  const messages = (count: number) => Array.from({ length: count }, (_, i) => ({ text: `message ${i}`, at: iso(-10 + i) }));
+  const view = (notices: PublicNotice[], extra: Partial<NetworkStatus> = {}) =>
+    buildStatusView(mergeNoticesIntoStatus(feed(extra), notices, NOW), NOW);
+
+  it("an open notice: the first message opens, later ones are UPDATEs oldest to newest, two show until asked", () => {
+    const card = view([notice({ entries: messages(5) })]).outages[0];
+    expect(card.thread?.opening).toEqual({ text: "message 0", at: iso(-10) });
+    expect(card.thread?.updates.map((u) => [u.text, u.label])).toEqual([
+      ["message 1", "UPDATE"], ["message 2", "UPDATE"], ["message 3", "UPDATE"], ["message 4", "UPDATE"],
+    ]);
+    expect(card.thread?.collapsedCount).toBe(2);
+    // The older newest-first list is still there, unchanged.
+    expect(card.entries.map((e) => e.text)).toEqual(["message 4", "message 3", "message 2", "message 1", "message 0"]);
+  });
+
+  it("a notice with one message has a thread with no updates", () => {
+    const card = view([notice()]).outages[0];
+    expect(card.thread).toEqual({ opening: { text: "Fibre is down.", at: NOW }, updates: [], collapsedCount: 2 });
+  });
+
+  it("a resolved notice: its closing message is RESOLVED and one update shows until asked", () => {
+    const card = view([notice({ status: "resolved", resolvedAt: iso(-1), entries: messages(4) })]).resolved[0];
+    expect(card.thread?.updates.map((u) => u.label)).toEqual(["UPDATE", "UPDATE", "RESOLVED"]);
+    expect(card.thread?.updates[2].text).toBe("message 3");
+    expect(card.thread?.collapsedCount).toBe(1);
+  });
+
+  it("maintenance closed by the 24-hour safety net sits under Resolved with nothing marked RESOLVED", () => {
+    const card = view([maint({ scheduledStart: iso(-72), scheduledEnd: iso(-48), entries: messages(3) })]).resolved[0];
+    expect(card.thread?.updates.map((u) => u.label)).toEqual(["UPDATE", "UPDATE"]);
+    expect(card.thread?.collapsedCount).toBe(1);
+  });
+
+  it("an incident that only monitoring reported has no thread and is exactly as before", () => {
+    const v = view([], {
+      state: "major",
+      groups: [{ name: "Fibre", state: "major", since: "2026-12-03 09:42:00" }],
+      activeIncidents: [{ group: "Fibre", startedAt: "2026-12-03 09:42:00" }],
+      recentIncidents: [{ group: "Core", startedAt: "2026-12-02 08:00:00", endedAt: "2026-12-02 08:25:00" }],
+    });
+    expect(v.outages[0].thread).toBeNull();
+    expect(v.resolved[0].thread).toBeNull();
+    expect(v.outages[0]).toEqual({
+      thread: null,
+      key: "feed-active-0-Fibre", source: "feed", services: ["Fibre"], general: false, title: "Fibre", where: [],
+      stateLine: "Full outage • Fibre", tone: "down", symbol: "cross", phaseLabel: null, window: null,
+      entries: [{ text: v.outages[0].entries[0].text, at: null, timeLabel: v.outages[0].entries[0].timeLabel }],
+    });
+    expect(v.outages[0].entries[0].text).toContain("Fibre is currently down");
+  });
+
+  it("collapsing: only the newest ones show, and expanding shows all of them in place", () => {
+    const thread = view([notice({ entries: messages(5) })]).outages[0].thread;
+    if (!thread) throw new Error("no thread");
+    expect(visibleThreadUpdates(thread, false)).toEqual({ hidden: 2, shown: thread.updates.slice(2) });
+    expect(visibleThreadUpdates(thread, true)).toEqual({ hidden: 2, shown: thread.updates });
+    const short = { ...thread, updates: thread.updates.slice(0, 2) };
+    expect(visibleThreadUpdates(short, false)).toEqual({ hidden: 0, shown: short.updates });
+    expect(visibleThreadUpdates({ ...thread, updates: [] }, false)).toEqual({ hidden: 0, shown: [] });
+    expect(visibleThreadUpdates({ ...thread, collapsedCount: 1 }, false).shown).toEqual([thread.updates[3]]);
+    // A count of zero or less can never hide the newest update.
+    expect(visibleThreadUpdates({ ...thread, collapsedCount: 0 }, false).shown).toEqual([thread.updates[3]]);
+  });
+
+  it("wording: singular and plural, and no count for none", () => {
+    expect(earlierUpdatesLabel(1)).toBe("Show 1 earlier update");
+    expect(earlierUpdatesLabel(3)).toBe("Show 3 earlier updates");
+    expect(updateCountLabel(0)).toBe("");
+    expect(updateCountLabel(1)).toBe("1 update");
+    expect(updateCountLabel(4)).toBe("4 updates");
   });
 });

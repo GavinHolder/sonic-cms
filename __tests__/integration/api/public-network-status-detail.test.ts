@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { Notice } from '@/lib/status-notices'
+import { buildStatusView, parseNetworkStatus } from '@/lib/network-status'
 
 // No feed address is set, so nothing is fetched: the states come from the notices alone.
 const config = vi.hoisted(() => ({ value: { statusEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'] } as Record<string, unknown> }))
@@ -62,6 +63,35 @@ describe('GET /api/public/network-status — slim by default, full with ?detail=
     expect(Object.keys(body.notices[0].entries[0]).sort()).toEqual(['at', 'text'])
     expect(typeof body.generatedAt).toBe('string')
     expect(res.headers.get('Cache-Control')).toBe('public, max-age=30')
+  })
+
+  it('?detail=1: a closed notice still travels as plain {text, at} entries, and the page builds its thread from them', async () => {
+    store.notices = [
+      notice('open', { entries: [{ id: 'e1', text: 'Voice is down.', at: recent(3) }, { id: 'e2', text: 'Engineers on site.', at: recent(2) }] }),
+      notice('done', {
+        status: 'resolved', resolvedAt: recent(1),
+        entries: [{ id: 'e1', text: 'Voice was down.', at: recent(5) }, { id: 'e2', text: 'Restarting.', at: recent(4) }, { id: 'e3', text: 'All fixed.', at: recent(1), closing: true }],
+      }),
+    ]
+    const body = await (await GET(new NextRequest(`${URL_}?detail=1`))).json()
+    // The payload is what it always was: no entry ids, no closing flag, no new notice fields.
+    expect(Object.keys(body.notices[1]).sort()).toEqual(
+      ['area', 'category', 'createdAt', 'entries', 'id', 'kind', 'places', 'resolvedAt', 'scheduledEnd', 'scheduledStart', 'services', 'status'],
+    )
+    for (const n of body.notices) for (const e of n.entries) expect(Object.keys(e).sort()).toEqual(['at', 'text'])
+    expect(JSON.stringify(body)).not.toContain('closing')
+
+    const view = buildStatusView(parseNetworkStatus(body))
+    expect(view.outages[0].thread?.opening.text).toBe('Voice is down.')
+    expect(view.outages[0].thread?.updates.map((u) => [u.text, u.label])).toEqual([['Engineers on site.', 'UPDATE']])
+    expect(view.resolved[0].thread?.opening.text).toBe('Voice was down.')
+    expect(view.resolved[0].thread?.updates.map((u) => [u.text, u.label])).toEqual([['Restarting.', 'UPDATE'], ['All fixed.', 'RESOLVED']])
+  })
+
+  it('the slim answer has exactly the fields it always had', async () => {
+    const body = await (await GET(new NextRequest(URL_))).json()
+    expect(Object.keys(body).sort()).toEqual(['activeIncidents', 'banner', 'bannerStyle', 'checkedAt', 'generatedAt', 'groups', 'notices', 'recentIncidents', 'state'])
+    expect(JSON.stringify(body)).not.toContain('thread')
   })
 
   it.each(['?detail=0', '?detail=true', '?detail=', '?other=1'])('%s is the slim answer', async (query) => {

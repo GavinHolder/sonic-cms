@@ -282,6 +282,107 @@
   overflow-wrap: anywhere;
 }
 
+/* ── Updates under an incident ────────────────────────────────────────────── */
+
+/* "3 updates · opened 14:07 · 03 Dec 2026" in the card header. The height is
+   reserved so nothing moves when the time appears after the page has loaded. */
+.threadMeta {
+  min-height: 1.55em;
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ns-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* "Show 2 earlier updates" / "Hide earlier updates". */
+.more {
+  display: block;
+  min-height: 44px;
+  margin: 6px 0 0;
+  padding: 10px 0;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  color: #1d4ed8;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.more:hover { color: var(--ns-text); }
+.more:active { color: var(--ns-muted); }
+.more:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+/* The timeline: a line down the left with one marker per update. */
+.thread {
+  margin: 16px 0 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+  border-left: 2px solid var(--ns-line);
+}
+.more + .thread { margin-top: 6px; }
+.update {
+  position: relative;
+  padding: 0 0 16px 4px;
+}
+.update:last-child { padding-bottom: 0; }
+/* 12px marker centred on the 2px line (22px of padding to the left of the row). */
+.update::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: -29px;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  background: var(--ns-card);
+  border: 2px solid var(--ns-muted);
+  border-radius: 50%;
+}
+.updateLatest::before {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+.updateResolved::before {
+  background: #15803d;
+  border-color: #15803d;
+}
+.updateRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+/* The badge carries the word (UPDATE / RESOLVED), so colour is never the only cue. */
+.updateBadge {
+  display: inline-block;
+  padding: 1px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  color: #1d4ed8;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+.updateBadgeResolved { color: #15803d; }
+.updateTime {
+  min-height: 1.55em;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ns-muted);
+  font-variant-numeric: tabular-nums;
+}
+.update .entryText { margin-top: 4px; }
+
 /* Places affected, under the messages of a staff-written notice. */
 .where {
   display: grid;

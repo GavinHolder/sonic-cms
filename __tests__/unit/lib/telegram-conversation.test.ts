@@ -189,7 +189,9 @@ describe("add update", () => {
     await c.say("/status");
     await c.press("Full outage • Fibre • Northfield");
     expect(c.text()).toContain("Full outage\nServices: Fibre\nArea: Northfield");
-    expect(c.text()).toContain("Last update (3 Dec 2026, 11:00):\nFibre is down.");
+    // The first message is not labelled as an update.
+    expect(c.text()).toContain("Opened 3 Dec 2026, 11:00:\nFibre is down.");
+    expect(c.text()).not.toContain("UPDATE");
     expect(c.labels()).toEqual(["Add update", "Mark resolved", "Back"]);
 
     await c.press("Add update");
@@ -200,6 +202,12 @@ describe("add update", () => {
     expect(stored?.entries).toHaveLength(2);
     expect(stored?.entries[1]).toMatchObject({ text: "Technicians are on site. 2026-01-01 00:00", at: "2026-12-03T10:07:00.000Z" });
     expect(c.world.session?.step).toBe("menu");
+
+    // Opened again, the newest message is now a child of the incident: labelled UPDATE.
+    await c.press("Full outage • Fibre • Northfield");
+    expect(c.text()).toContain("UPDATE (3 Dec 2026, 12:07):\nTechnicians are on site. 2026-01-01 00:00");
+    expect(c.text()).not.toContain("Opened 3 Dec");
+    expect(c.text()).not.toContain("Last update");
   });
 
   it("refuses an empty update and keeps waiting; Back and Cancel post nothing", async () => {

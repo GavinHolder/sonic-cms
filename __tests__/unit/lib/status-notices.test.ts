@@ -20,6 +20,7 @@ import {
   maintenancePhase,
   noticeEndedAt,
   noticeLevel,
+  noticeThread,
   noticeTypeLabel,
   parseStoredNotices,
   reopenNotice,
@@ -690,5 +691,114 @@ describe("public shape", () => {
     expect(JSON.stringify(dirty)).not.toContain("title");
     expect(dirty[0].entries).toEqual([{ text: "Hi", at: NOW }]);
     expect(sanitisePublicNotices("<html>")).toEqual([]);
+  });
+});
+
+describe("noticeThread: one incident, its updates underneath", () => {
+  const at = (minutes: number) => new Date(Date.parse(NOW) + minutes * 60 * 1000).toISOString();
+  const entry = (id: string, minutes: number, closing = false) => ({ id, text: `text ${id}`, at: at(minutes), ...(closing ? { closing: true as const } : {}) });
+  const idsOf = (list: Array<{ entry: { id: string } }>) => list.map((item) => item.entry.id);
+
+  it("no entries gives no thread", () => {
+    expect(noticeThread({ status: "open", entries: [] })).toBeNull();
+  });
+
+  it("one entry: it is the opening message, with no updates and nothing closing", () => {
+    const thread = noticeThread(make());
+    expect(thread?.opening.id).toBe("e1");
+    expect(thread?.updates).toEqual([]);
+    expect(thread?.closing).toBeNull();
+    expect(thread?.items).toEqual([]);
+  });
+
+  it("three entries, stored oldest first (the real storage order): the first opens, the rest are UPDATEs oldest to newest", () => {
+    // Built with the real write path, so this is the order the file holds.
+    const newId = ids();
+    const created = createNotice([], { category: "outage", kind: "full", services: ["Fibre"], area: "", text: "Down.", scheduledStart: null, scheduledEnd: null }, at(0), newId);
+    if (!created.ok) throw new Error("create failed");
+    const second = addNoticeEntry(created.notices, created.notice.id, "On site.", at(10), newId);
+    if (!second.ok) throw new Error("add failed");
+    const third = addNoticeEntry(second.notices, created.notice.id, "Splicing.", at(20), newId);
+    if (!third.ok) throw new Error("add failed");
+    expect(third.notice.entries.map((e) => e.text)).toEqual(["Down.", "On site.", "Splicing."]);
+
+    const thread = noticeThread(third.notice);
+    expect(thread?.opening.text).toBe("Down.");
+    expect(thread?.items.map((item) => [item.entry.text, item.label])).toEqual([["On site.", "UPDATE"], ["Splicing.", "UPDATE"]]);
+    expect(thread?.closing).toBeNull();
+  });
+
+  it("the same entries arriving newest first give the same thread", () => {
+    const stored = [entry("a", 0), entry("b", 10), entry("c", 20)];
+    const forwards = noticeThread({ status: "open", entries: stored });
+    const backwards = noticeThread({ status: "open", entries: [...stored].reverse() });
+    expect(backwards).toEqual(forwards);
+    expect(backwards?.opening.id).toBe("a");
+    expect(idsOf(backwards?.items ?? [])).toEqual(["b", "c"]);
+  });
+
+  it("entries with the same time keep their stored order; the list given is not changed", () => {
+    const stored = [entry("a", 0), entry("b", 0), entry("c", 0)];
+    const before = JSON.stringify(stored);
+    expect(idsOf(noticeThread({ status: "open", entries: stored })?.items ?? [])).toEqual(["b", "c"]);
+    expect(JSON.stringify(stored)).toBe(before);
+  });
+
+  it("a closed notice: the closing message is RESOLVED and last, the others are UPDATEs", () => {
+    const closed = closeNotice([make({ entries: [entry("a", 0), entry("b", 10)] })], "n1", "All fixed.", at(30), ids());
+    if (!closed.ok) throw new Error("close failed");
+    const thread = noticeThread(closed.notice);
+    expect(thread?.opening.id).toBe("a");
+    expect(thread?.items.map((item) => [item.entry.text, item.label])).toEqual([["text b", "UPDATE"], ["All fixed.", "RESOLVED"]]);
+    expect(thread?.closing?.text).toBe("All fixed.");
+    expect(thread?.updates.map((e) => e.id)).toEqual(["b"]);
+  });
+
+  it("opening plus closing only: no updates, one RESOLVED", () => {
+    const thread = noticeThread({ status: "resolved", entries: [entry("a", 0), entry("z", 5, true)] });
+    expect(thread?.updates).toEqual([]);
+    expect(thread?.items.map((item) => [item.entry.id, item.label])).toEqual([["z", "RESOLVED"]]);
+  });
+
+  it("the public shape (no closing flag is ever sent): the newest message of a closed notice is RESOLVED", () => {
+    const closed = closeNotice([make({ entries: [entry("a", 0), entry("b", 10)] })], "n1", "All fixed.", at(30), ids());
+    if (!closed.ok) throw new Error("close failed");
+    const [visitor] = toPublicNotices(closed.notices, at(31));
+    expect(visitor.entries.some((e) => "closing" in e)).toBe(false);
+    const thread = noticeThread(visitor);
+    const staff = noticeThread(closed.notice);
+    expect(thread?.items.map((item) => [item.entry.text, item.label])).toEqual(staff?.items.map((item) => [item.entry.text, item.label]));
+  });
+
+  it("a closed notice with a single entry has an opening and nothing RESOLVED", () => {
+    const thread = noticeThread(make({ status: "resolved", resolvedAt: NOW }));
+    expect(thread?.items).toEqual([]);
+    expect(thread?.closing).toBeNull();
+  });
+
+  it("after a reopen nothing is RESOLVED: the old closing message reads as an update", () => {
+    const closed = closeNotice([make()], "n1", "It came back.", at(5), ids());
+    if (!closed.ok) throw new Error("close failed");
+    const reopened = reopenNotice(closed.notices, "n1");
+    if (!reopened.ok) throw new Error("reopen failed");
+    const thread = noticeThread(reopened.notice);
+    expect(thread?.closing).toBeNull();
+    expect(thread?.items.map((item) => item.label)).toEqual(["UPDATE"]);
+  });
+
+  it("the most a notice can hold (30 entries plus the closing one): 29 UPDATEs then RESOLVED", () => {
+    const full = make({ entries: Array.from({ length: MAX_ENTRIES_PER_NOTICE }, (_, i) => entry(`e${i}`, i)) });
+    const open = noticeThread(full);
+    expect(open?.items).toHaveLength(MAX_ENTRIES_PER_NOTICE - 1);
+    expect(open?.items.every((item) => item.label === "UPDATE")).toBe(true);
+
+    const closed = closeNotice([full], "n1", "Done.", at(99), ids());
+    if (!closed.ok) throw new Error("close failed");
+    const thread = noticeThread(closed.notice);
+    expect(thread?.opening.id).toBe("e0");
+    expect(thread?.items).toHaveLength(MAX_ENTRIES_PER_NOTICE);
+    expect(thread?.items.filter((item) => item.label === "RESOLVED").map((item) => item.entry.text)).toEqual(["Done."]);
+    expect(thread?.items[thread.items.length - 1].label).toBe("RESOLVED");
+    expect(idsOf(thread?.items ?? []).slice(0, 3)).toEqual(["e1", "e2", "e3"]);
   });
 });

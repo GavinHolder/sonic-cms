@@ -42,6 +42,7 @@ import {
   noticePlaceNames,
   noticePlaceRows,
   noticePlaceTitle,
+  noticeThread,
   noticeTypeLabel,
   type Notice,
   type NoticeCategory,
@@ -246,14 +247,21 @@ function draftPlaces(draft: Draft): NoticePlaces {
 }
 
 function noticeSummary(notice: Notice, deps: ConversationDeps): string {
-  const last = notice.entries[notice.entries.length - 1];
+  // The newest message, worded by the one thread rule (noticeThread): the first
+  // message is unlabelled, a later one is an UPDATE, the closing one RESOLVED.
+  const thread = noticeThread(notice);
+  const newest = thread === null ? null : thread.items[thread.items.length - 1] ?? null;
+  const last = newest?.entry ?? thread?.opening;
   const lines = [noticeTypeLabel(notice), `Services: ${notice.services.join(", ")}`];
   lines.push(...placeLines(notice));
   if (notice.category === "maintenance") {
     lines.push(`Status: ${MAINTENANCE_PHASE_LABELS[maintenancePhase(notice, deps.now())]}`);
     lines.push(...scheduleLines(notice.scheduledStart, notice.scheduledEnd, deps.timezone));
   }
-  if (last) lines.push("", `Last update (${formatInTimezone(last.at, deps.timezone)}):`, last.text);
+  if (last) {
+    const at = formatInTimezone(last.at, deps.timezone);
+    lines.push("", newest ? `${newest.label} (${at}):` : `Opened ${at}:`, last.text);
+  }
   return lines.join("\n");
 }
 
