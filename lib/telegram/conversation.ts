@@ -59,6 +59,12 @@ export const MAX_BUTTON_LABEL = 48;
 export const MAX_MENU_NOTICES = 20;
 /** Fibre areas or towers offered as buttons on one page of a pick step. */
 export const PLACES_PER_PAGE = 8;
+/**
+ * Longest list of names on one "where" row of a summary before it ends in "and N more".
+ * Telegram cuts a message at 4,000 characters: two full lists of 20 long names would
+ * push the "Message:" block of the confirm screen off the end.
+ */
+export const MAX_PLACE_ROW_CHARS = 600;
 export const COVERAGE_UNREADABLE = "The coverage map could not be read, so type the area instead.";
 
 export type Step =
@@ -69,7 +75,7 @@ export type ButtonAction =
   | { a: "refresh" } | { a: "new" } | { a: "open"; id: string }
   | { a: "addUpdate" } | { a: "close" } | { a: "closeDefault" } | { a: "closeOwn" } | { a: "endTime" } | { a: "noEnd" }
   | { a: "category"; v: NoticeCategory } | { a: "kind"; v: NoticeKind } | { a: "service"; i: number } | { a: "servicesDone" }
-  | { a: "place"; i: number } | { a: "placePage"; page: number } | { a: "placesDone" }
+  | { a: "place"; i: number } | { a: "placePage"; page: number } | { a: "placesDone" } | { a: "clearPlaces" }
   | { a: "skipArea" } | { a: "startNow" } | { a: "noStart" } | { a: "post" }
   | { a: "back" } | { a: "cancel" };
 
@@ -208,14 +214,28 @@ function scheduleLines(start: string | null, end: string | null, timezone: strin
   ];
 }
 
+/** Names joined with ", " for one row: as many as fit in MAX_PLACE_ROW_CHARS (always the first), then "and N more". */
+function cappedNames(names: readonly string[]): string {
+  let joined = "";
+  let shown = 0;
+  for (const name of names) {
+    const longer = shown === 0 ? name : `${joined}, ${name}`;
+    if (shown > 0 && longer.length > MAX_PLACE_ROW_CHARS) break;
+    joined = longer;
+    shown += 1;
+  }
+  return shown === names.length ? joined : `${joined} and ${names.length - shown} more`;
+}
+
 /**
  * The "where" lines of a summary, from the shared rows (noticePlaceRows). With no
  * coverage map places it is the single line it always was ("Area: Northfield").
+ * A long row is cut short (cappedNames) so the whole summary fits in one message.
  */
 function placeLines(source: { area: string; places?: NoticePlaces }): string[] {
   const rows = noticePlaceRows(source);
   if (rows.length === 1 && rows[0].names.length === 1 && rows[0].names[0] === source.area) return [`Area: ${source.area}`];
-  return rows.map((row) => `${row.label}: ${row.names.join(", ")}`);
+  return rows.map((row) => `${row.label}: ${cappedNames(row.names)}`);
 }
 
 /** The places picked so far as {id, name}, in the order picked (names as the coverage map gave them). */
@@ -327,7 +347,8 @@ async function show(session: Session, deps: ConversationDeps, lead?: string): Pr
     if (page > 0) turn.push(["◀ Prev", { a: "placePage", page: page - 1 }]);
     if (page < pages - 1) turn.push(["Next ▶", { a: "placePage", page: page + 1 }]);
     if (turn.length > 0) k.row(...turn);
-    k.row(["Done", { a: "placesDone" }], ["Skip", { a: "skipArea" }]);
+    // Skip is only offered while nothing is selected, so it can never throw picks away.
+    k.row(["Done", { a: "placesDone" }], picked.length === 0 ? ["Skip", { a: "skipArea" }] : ["Clear selection", { a: "clearPlaces" }]);
     k.backAndCancel();
   } else if (session.step === "newArea") {
     text = "Other area (optional). Type a place that is not in the lists, or Skip.";
@@ -359,8 +380,11 @@ async function show(session: Session, deps: ConversationDeps, lead?: string): Pr
   };
 }
 
-const goTo = (session: Session, step: Step, deps: ConversationDeps, lead?: string, changes: Partial<Session> = {}) =>
-  show({ ...session, ...changes, step }, deps, lead);
+/** Shows `step`. Moving to a different step always opens a pick step on its first page (the two pick steps share `placePage`). */
+const goTo = (session: Session, step: Step, deps: ConversationDeps, lead?: string, changes: Partial<Session> = {}) => {
+  const next = { ...session, ...changes, step };
+  return show(step === session.step || next.draft.placePage === 0 ? next : withDraft(next, { placePage: 0 }), deps, lead);
+};
 
 const withDraft = (session: Session, changes: Partial<Draft>): Session => ({ ...session, draft: { ...session.draft, ...changes } });
 
@@ -402,7 +426,7 @@ function areaSteps(draft: Draft): Step[] {
 
 export type AreaInput =
   | { kind: "begin" } | { kind: "toggle"; i: number } | { kind: "page"; page: number }
-  | { kind: "done" } | { kind: "skip" } | { kind: "typed"; text: string };
+  | { kind: "done" } | { kind: "skip" } | { kind: "clear" } | { kind: "typed"; text: string };
 
 /**
  * THE AREA STEP. The one place the bot takes "where" for a new notice: fibre
@@ -461,7 +485,9 @@ async function collectArea(session: Session, input: AreaInput, deps: Conversatio
     const picked = draft[list.picked];
     if (input.kind === "page") return show(withDraft(session, { placePage: input.page }), deps);
     if (input.kind === "done") return advance(session);
-    if (input.kind === "skip") return advance(withDraft(session, { [list.picked]: [] }));
+    // "Skip" is only on the keyboard while nothing is picked; it moves on and never clears.
+    if (input.kind === "skip") return advance(session);
+    if (input.kind === "clear") return show(withDraft(session, { [list.picked]: [] }), deps);
     if (input.kind === "toggle") {
       const option = draft[list.options][input.i];
       if (option === undefined) return show(session, deps);
@@ -534,6 +560,7 @@ async function onButton(session: Session, action: ButtonAction, deps: Conversati
     case "place": return collectArea(session, { kind: "toggle", i: action.i }, deps);
     case "placePage": return collectArea(session, { kind: "page", page: action.page }, deps);
     case "placesDone": return collectArea(session, { kind: "done" }, deps);
+    case "clearPlaces": return collectArea(session, { kind: "clear" }, deps);
     case "skipArea": return collectArea(session, { kind: "skip" }, deps);
     case "startNow": return goTo(withDraft(session, { scheduledStart: new Date(deps.now()).toISOString() }), "newEnd", deps);
     case "noStart": {

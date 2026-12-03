@@ -3,6 +3,7 @@ import {
   COVERAGE_UNREADABLE,
   HELP_TEXT,
   MAX_BUTTON_LABEL,
+  MAX_PLACE_ROW_CHARS,
   PLACES_PER_PAGE,
   SESSION_IDLE_MS,
   converse,
@@ -670,18 +671,120 @@ describe("new issue: areas and towers from the coverage map", () => {
     expect(c.world.session?.draft.fibre).toEqual(["f1", "f10"]);
   });
 
-  it("a tap toggles a place on and off; Skip clears the list", async () => {
+  it("a tap toggles a place on and off; Skip is only offered while nothing is selected", async () => {
     withMap(3, 0);
     await toAreaSteps("Fibre");
+    expect(c.labels()).toContain("Skip");
+    expect(c.labels()).not.toContain("Clear selection");
     await c.press("Area 2");
     expect(c.world.session?.draft.fibre).toEqual(["f2"]);
+    expect(c.labels()).toEqual(["Openlink: Area 1", "✓ Area 2", "Openlink: Area 3", "Done", "Clear selection", "Back", "Cancel"]);
     await c.press("✓ Area 2");
     expect(c.world.session?.draft.fibre).toEqual([]);
     expect(c.text()).toContain("Selected: none");
-    await c.press("Area 2");
+    expect(c.labels()).toContain("Skip");
     await c.press("Skip");
     expect(c.world.session?.step).toBe("newArea");
     expect(c.world.session?.draft.fibre).toEqual([]);
+  });
+
+  it("Clear selection empties the list and stays on the step and page", async () => {
+    withMap(12, 2);
+    await toAreaSteps("Fibre", "Wireless");
+    await c.press("Openlink: Area 1");
+    await c.press("Next");
+    await c.press("Area 10");
+    await c.press("Clear selection");
+    expect(c.world.session?.step).toBe("newFibre");
+    expect(c.world.session?.draft.fibre).toEqual([]);
+    expect(c.text()).toContain("Selected: none");
+    expect(c.text()).toContain("Page 2 of 2");
+    expect(c.labels()).toContain("Skip");
+    // Only this list is cleared: tower picks are untouched by clearing fibre areas.
+    await c.press("Area 10");
+    await c.press("Done");
+    await c.press("Tower 1");
+    await c.press("Back");
+    await c.press("Clear selection");
+    expect(c.world.session?.draft).toMatchObject({ fibre: [], towers: ["t1"] });
+  });
+
+  it("a stale Skip can never clear picks: Skip moves on and keeps what is selected", async () => {
+    withMap(3, 0);
+    await toAreaSteps("Fibre");
+    const session = c.world.session;
+    if (!session) throw new Error("no session");
+    const skip = Object.keys(session.buttons).find((token) => session.buttons[token].a === "skipArea") ?? "";
+    c.world.session = { ...session, draft: { ...session.draft, fibre: ["f2"] } };
+    await c.pressToken(skip);
+    expect(c.world.session?.step).toBe("newArea");
+    expect(c.world.session?.draft.fibre).toEqual(["f2"]);
+  });
+
+  it("Back from Towers opens Fibre on page 1, and Done from a later fibre page opens Towers on page 1", async () => {
+    withMap(19, 19);
+    await toAreaSteps("Fibre", "Wireless");
+    await c.press("Next");
+    await c.press("Next");
+    expect(c.text()).toContain("Page 3 of 3");
+    await c.press("Done");
+    expect(c.world.session?.step).toBe("newTowers");
+    expect(c.text()).toContain("Page 1 of 3");
+    await c.press("Next");
+    expect(c.text()).toContain("Page 2 of 3");
+    await c.press("Back");
+    expect(c.world.session?.step).toBe("newFibre");
+    expect(c.world.session?.draft.placePage).toBe(0);
+    expect(c.text()).toContain("Page 1 of 3");
+    expect(c.labels()).toContain("Openlink: Area 1");
+    // Back from the other-area step opens Towers on page 1 as well.
+    await c.press("Done");
+    await c.press("Next");
+    await c.press("Done");
+    expect(c.world.session?.step).toBe("newArea");
+    await c.press("Back");
+    expect(c.text()).toContain("Page 1 of 3");
+  });
+
+  it("20 + 20 long names: each row is capped with 'and N more' and the confirm screen keeps the whole message", async () => {
+    const long = (prefix: string, i: number) => `${prefix} ${String(i + 1).padStart(2, "0")} `.padEnd(120, "x");
+    c.world.areas = {
+      fibre: Array.from({ length: 20 }, (_, i) => ({ id: `f${i + 1}`, name: long("Area", i), group: "" })),
+      towers: Array.from({ length: 20 }, (_, i) => ({ id: `t${i + 1}`, name: long("Tower", i) })),
+      coverageEnabled: true,
+    };
+    await toAreaSteps("Fibre", "Wireless");
+    for (const prefix of ["Area", "Tower"]) {
+      for (let i = 0; i < 20; i++) {
+        if (i > 0 && i % PLACES_PER_PAGE === 0) await c.press("Next");
+        await c.press(`${prefix} ${String(i + 1).padStart(2, "0")}`);
+      }
+      await c.press("Done");
+    }
+    expect(c.world.session?.draft.fibre).toHaveLength(20);
+    expect(c.world.session?.draft.towers).toHaveLength(20);
+    await c.say("H".repeat(120));
+    const message = `Start ${"m".repeat(989)} end.`;
+    expect(message).toHaveLength(1000);
+    await c.say(message);
+    expect(c.world.session?.step).toBe("newConfirm");
+    expect(c.text().length).toBeLessThan(4000);
+    expect(c.text().endsWith(`\n\nMessage:\n${message}`)).toBe(true);
+    // 4 names of 120 characters fit in a row (486 with the commas); the fifth would pass the cap.
+    const rows = c.text().split("\n").filter((line) => /^(Fibre areas|Wireless towers): /.test(line));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.endsWith(" and 16 more")).toBe(true);
+      expect(row.length).toBeLessThanOrEqual(MAX_PLACE_ROW_CHARS + 40);
+    }
+    // Every place is still posted, and the notice screen is capped the same way.
+    await c.press("Post");
+    expect(c.world.notices[0].places?.fibre).toHaveLength(20);
+    expect(c.world.notices[0].places?.towers).toHaveLength(20);
+    await c.press("Full outage");
+    expect(c.text().length).toBeLessThan(4000);
+    expect(c.text()).toContain(message);
+    expect(c.text()).toContain(" and 16 more\nWireless towers: ");
   });
 
   it("typed text in a pick step is answered with 'use the buttons'", async () => {
