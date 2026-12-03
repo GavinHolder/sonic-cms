@@ -418,18 +418,6 @@
   border-radius: 999px;
   overflow-wrap: anywhere;
 }
-.mapLink {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  min-height: 44px;
-  font-weight: 700;
-  color: var(--ns-text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.mapLink:hover { color: #1d4ed8; }
-.mapLink:active { color: var(--ns-muted); }
 
 .empty {
   padding: 36px 24px;

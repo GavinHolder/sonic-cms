@@ -122,12 +122,6 @@ export interface NetworkStatus {
   banner: BannerItem[];
   /** How the website notice is shown ("bar" or "popup"), so a change reaches visitors on their next poll. */
   bannerStyle: SiteNoticeStyle;
-  /**
-   * True when the public coverage map page is switched on, so the status page can
-   * link to it. Only ever present on the detailed answer (the status page); the
-   * slim answer for the navbar button never carries it.
-   */
-  coverageEnabled?: boolean;
 }
 
 export function normaliseState(value: unknown): NetworkState {
@@ -226,7 +220,7 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
   // has to be one of the five known states) and the notices go through their own allow-list.
   const generatedAt =
     typeof raw.generatedAt === "string" && !Number.isNaN(Date.parse(raw.generatedAt)) ? raw.generatedAt.slice(0, 40) : checkedAt;
-  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner), bannerStyle: isSiteNoticeStyle(raw.bannerStyle) ? raw.bannerStyle : "bar", ...(raw.coverageEnabled === true ? { coverageEnabled: true } : {}) };
+  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner), bannerStyle: isSiteNoticeStyle(raw.bannerStyle) ? raw.bannerStyle : "bar" };
 }
 
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────

@@ -13,12 +13,10 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { withinCoverageTimeout } from "@/lib/coverage-timeout";
 import { MAX_NOTICE_AREA, cleanLine } from "@/lib/status-notices";
 
 /** Feature slug of the public coverage map page (same slug the page and the admin sidebar use). */
 export const COVERAGE_FEATURE_SLUG = "coverage-maps";
-export const COVERAGE_PAGE_PATH = "/coverage";
 export const COVERAGE_AREAS_CACHE_MS = 30_000;
 
 export interface CoverageFibreArea { id: string; name: string; /** Provider name, or "" when none is set. */ group: string }
@@ -90,12 +88,10 @@ export function buildCoverageAreaLists(regions: readonly FibreRegionRow[], tower
 }
 
 let cache: { at: number; options: CoverageAreaOptions } | null = null;
-let lastFailedAt: number | null = null;
 
-/** For tests: forget the cached list and the last failure. */
+/** For tests: forget the cached list. */
 export function resetCoverageAreaCache(): void {
   cache = null;
-  lastFailedAt = null;
 }
 
 /**
@@ -130,23 +126,5 @@ export async function listCoverageAreaOptions(): Promise<CoverageAreaOptions> {
 
   const options: CoverageAreaOptions = { ...buildCoverageAreaLists(regions, towerRows), coverageEnabled: feature?.enabled === true };
   cache = { at: Date.now(), options };
-  // A read that outlasted the time limit but did succeed: the list is good again.
-  lastFailedAt = null;
   return options;
-}
-
-/**
- * Whether the public coverage map page is switched on. Used by the public status
- * page, so it never throws and never waits long: a failure or a slow database
- * reads as "off" and is remembered for 30 seconds, so a database problem cannot
- * slow the status page down on every request.
- */
-export async function isCoverageMapEnabled(): Promise<boolean> {
-  if (lastFailedAt !== null && Date.now() - lastFailedAt < COVERAGE_AREAS_CACHE_MS) return false;
-  try {
-    return (await withinCoverageTimeout(listCoverageAreaOptions())).coverageEnabled;
-  } catch {
-    lastFailedAt = Date.now();
-    return false;
-  }
 }

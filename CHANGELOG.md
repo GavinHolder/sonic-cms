@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Admin, Network Status Updates: the same layout, with every message shown and its Edit link. "Add follow-up" is now "Add update" and opens a box inside the incident, so it is clear the update is added to that incident and does not create a new post.
 - Telegram bot: the newest message of an incident is labelled UPDATE; the first message is shown as "Opened" with its time.
 
+### Removed
+- Status page: the "View coverage map" link under an incident's places is gone. The list of affected fibre areas, wireless towers and other areas still shows.
+
 ### Unchanged
 - Incidents reported only by monitoring look the same as before. Nothing about how notices are stored or sent to browsers has changed.
 

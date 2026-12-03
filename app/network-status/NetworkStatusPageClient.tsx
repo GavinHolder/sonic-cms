@@ -1,7 +1,6 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import Link from "next/link";
 import {
   STATUS_META,
   STATUS_SYMBOL_PATHS,
@@ -41,18 +40,14 @@ function Icon({ symbol, className }: { symbol: StatusSymbol; className?: string 
   );
 }
 
-/** Same path as the public coverage map page (lib/coverage-areas.ts is server only, so it is not imported here). */
-const COVERAGE_PAGE_PATH = "/coverage";
-
 interface IncidentCardProps {
   card: StatusCard;
-  coverageEnabled: boolean;
   /** Whether every update of this incident is shown (see the page's expandedCards). */
   expanded: boolean;
   onToggle: () => void;
 }
 
-function IncidentCard({ card, coverageEnabled, expanded, onToggle }: IncidentCardProps) {
+function IncidentCard({ card, expanded, onToggle }: IncidentCardProps) {
   const hydrated = useHydrated();
   const planned = card.window;
   const thread = card.thread;
@@ -105,7 +100,6 @@ function IncidentCard({ card, coverageEnabled, expanded, onToggle }: IncidentCar
                 </ul>
               </div>
             ))}
-            {coverageEnabled && <Link className={styles.mapLink} href={COVERAGE_PAGE_PATH}>View coverage map</Link>}
           </div>
         )}
       </div>
@@ -269,7 +263,6 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
                 <IncidentCard
                   card={card}
                   key={card.key}
-                  coverageEnabled={status.coverageEnabled === true}
                   expanded={expandedCards.has(card.key)}
                   onToggle={() => toggleCard(card.key)}
                 />
