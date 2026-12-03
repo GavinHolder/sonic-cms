@@ -8,18 +8,26 @@
 
 import { z } from "zod";
 import {
+  FIBRE_SERVICE_KEY,
   MAX_NOTICE_AREA,
+  MAX_NOTICE_PLACES,
   MAX_NOTICE_TEXT,
+  MAX_PLACE_ID,
+  WIRELESS_SERVICE_KEY,
   NOTICE_CATEGORIES,
   NOTICE_KINDS,
   checkNoticeServices,
   cleanLine,
   cleanMessage,
+  hasService,
   isRecord,
   kindFits,
   scheduleProblem,
   type CreateNoticeInput,
+  type NoticePlace,
+  type NoticePlaces,
 } from "@/lib/status-notices";
+import type { CoverageAreaOptions } from "@/lib/coverage-areas";
 
 // Raw input is bounded before cleaning so an enormous body is refused cheaply;
 // the real limits apply to the cleaned text.
@@ -51,6 +59,79 @@ const scheduleField = z
     return new Date(ms).toISOString();
   });
 
+/** Ids picked from the coverage map: at most MAX_NOTICE_PLACES, no repeats. Names are never accepted from the client. */
+function placeIdList(tooMany: string) {
+  return z
+    .array(z.string().min(1, "That place is not recognised.").max(MAX_PLACE_ID, "That place is not recognised."), {
+      error: "The chosen places could not be read.",
+    })
+    .max(MAX_NOTICE_PLACES, tooMany)
+    .refine((ids) => new Set(ids).size === ids.length, "A place was chosen twice.")
+    .optional();
+}
+
+const placeIdFields = z.object(
+  {
+    fibre: placeIdList(`Choose at most ${MAX_NOTICE_PLACES} fibre areas.`),
+    towers: placeIdList(`Choose at most ${MAX_NOTICE_PLACES} towers.`),
+  },
+  { error: "The chosen places could not be read." },
+);
+
+/** Whether a raw request body asks for at least one fibre area or tower (so the coverage map list is needed). */
+export function bodyHasPlaceIds(raw: unknown): boolean {
+  if (!isRecord(raw) || !isRecord(raw.placeIds)) return false;
+  const { fibre, towers } = raw.placeIds;
+  return (Array.isArray(fibre) && fibre.length > 0) || (Array.isArray(towers) && towers.length > 0);
+}
+
+export type PlacesCheck = { ok: true; places: NoticePlaces } | { ok: false; reason: string };
+
+/**
+ * Turn the ids staff picked into {id, name} snapshots from the coverage map.
+ *
+ * ASSUMPTIONS:
+ * 1. `ids` are already shape-checked (strings, at most MAX_NOTICE_PLACES, unique).
+ * 2. `options` is the server's own list (lib/coverage-areas.ts), or null when the
+ *    coverage map could not be read.
+ * 3. `services` are the checked service names of the same notice.
+ *
+ * FAILURE MODES:
+ * - Fibre ids sent without the Fibre service (or tower ids without Wireless) →
+ *   dropped silently: the form hides that picker, so they are leftovers, not intent.
+ * - An id that is not on the coverage map (deleted, switched off, or made up) →
+ *   refused with a plain message; nothing is stored.
+ * - The coverage map cannot be read while ids are still wanted → refused, so a
+ *   notice is never stored with places that were not checked.
+ */
+export function resolveNoticePlaces(
+  ids: { fibre?: string[]; towers?: string[] } | undefined,
+  services: readonly string[],
+  options: CoverageAreaOptions | null,
+): PlacesCheck {
+  const fibreIds = hasService(services, FIBRE_SERVICE_KEY) ? ids?.fibre ?? [] : [];
+  const towerIds = hasService(services, WIRELESS_SERVICE_KEY) ? ids?.towers ?? [] : [];
+  if (fibreIds.length === 0 && towerIds.length === 0) return { ok: true, places: { fibre: [], towers: [] } };
+  if (options === null) {
+    return { ok: false, reason: "The coverage map could not be read. Remove the chosen areas and towers, or try again." };
+  }
+  const pick = (wanted: string[], known: readonly { id: string; name: string }[]): NoticePlace[] | null => {
+    const byId = new Map(known.map((item) => [item.id, item.name]));
+    const picked: NoticePlace[] = [];
+    for (const id of wanted) {
+      const name = cleanLine(byId.get(id) ?? "").slice(0, MAX_NOTICE_AREA);
+      if (name === "") return null;
+      picked.push({ id, name });
+    }
+    return picked;
+  };
+  const fibre = pick(fibreIds, options.fibre);
+  if (fibre === null) return { ok: false, reason: "One of the fibre areas is no longer on the coverage map. Choose again." };
+  const towers = pick(towerIds, options.towers);
+  if (towers === null) return { ok: false, reason: "One of the towers is no longer on the coverage map. Choose again." };
+  return { ok: true, places: { fibre, towers } };
+}
+
 const createNoticeFields = z.object({
   category: z.enum(NOTICE_CATEGORIES, { error: "Choose a category." }),
   kind: z.union([z.enum(NOTICE_KINDS, { error: "Choose a type." }), z.null()]).optional(),
@@ -61,6 +142,7 @@ const createNoticeFields = z.object({
     .transform(cleanLine)
     .pipe(z.string().max(MAX_NOTICE_AREA, `The area can be at most ${MAX_NOTICE_AREA} characters.`))
     .optional(),
+  placeIds: placeIdFields.optional(),
   text: messageField("Enter a message."),
   scheduledStart: scheduleField,
   scheduledEnd: scheduleField,
@@ -74,8 +156,10 @@ const createNoticeFields = z.object({
  * - A maintenance window only exists for maintenance: on any other category the
  *   two times are dropped. Planned maintenance needs a start; an end must be
  *   after the start.
+ * - `placeIds` are looked up in `areas` (the coverage map list, null when it could
+ *   not be read) and stored as snapshots; see resolveNoticePlaces.
  */
-export function createNoticeSchema(known: readonly string[] | null) {
+export function createNoticeSchema(known: readonly string[] | null, areas: CoverageAreaOptions | null = null) {
   return createNoticeFields.transform((input, ctx): CreateNoticeInput => {
     if (!kindFits(input.category, input.kind)) {
       ctx.addIssue({
@@ -99,11 +183,17 @@ export function createNoticeSchema(known: readonly string[] | null) {
       ctx.addIssue({ code: "custom", path: [problem.field], message: problem.message });
       return z.NEVER;
     }
+    const places = resolveNoticePlaces(input.placeIds, checked.services, areas);
+    if (!places.ok) {
+      ctx.addIssue({ code: "custom", path: ["placeIds"], message: places.reason });
+      return z.NEVER;
+    }
     return {
       category: input.category,
       kind,
       services: checked.services,
       area: input.area ?? "",
+      places: places.places,
       text: input.text,
       scheduledStart,
       scheduledEnd,

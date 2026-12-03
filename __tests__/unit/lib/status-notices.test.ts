@@ -49,6 +49,7 @@ function make(overrides: Partial<Notice> = {}): Notice {
     kind: "full",
     services: ["Fibre"],
     area: "",
+    places: { fibre: [], towers: [] },
     entries: [{ id: "e1", text: "Fibre is down.", at: NOW }],
     status: "open",
     createdAt: NOW,
@@ -187,7 +188,7 @@ describe("createNoticeSchema — area, message and what is ignored", () => {
   it("accepts a valid notice and cleans every field", () => {
     const out = schema.parse({ ...OUTAGE, services: [` Fibre${NUL} `], area: "North\nfield,  Southgate", text: `  Down${ESC}.\r\nMore soon.  ` });
     expect(out).toEqual({
-      category: "outage", kind: "full", services: ["Fibre"], area: "North field, Southgate",
+      category: "outage", kind: "full", services: ["Fibre"], area: "North field, Southgate", places: { fibre: [], towers: [] },
       text: "Down.\nMore soon.", scheduledStart: null, scheduledEnd: null,
     });
   });
@@ -214,7 +215,7 @@ describe("createNoticeSchema — area, message and what is ignored", () => {
 
   it("ignores ids, times, status, level, title and authors sent by the client", () => {
     const out = schema.parse({ ...OUTAGE, id: "evil", createdAt: "2000-01-01T00:00:00Z", status: "resolved", level: "info", title: "x", service: "y", author: "z" });
-    expect(Object.keys(out).sort()).toEqual(["area", "category", "kind", "scheduledEnd", "scheduledStart", "services", "text"]);
+    expect(Object.keys(out).sort()).toEqual(["area", "category", "kind", "places", "scheduledEnd", "scheduledStart", "services", "text"]);
   });
 });
 
@@ -357,7 +358,7 @@ describe("list operations", () => {
     if (!result.ok) throw new Error("expected ok");
     expect(result.notices).toHaveLength(2);
     expect(result.notices[0]).toEqual({
-      id: "id-1", category: "outage", kind: "partial", services: ["Fibre", "Voice"], area: "Northfield", status: "open",
+      id: "id-1", category: "outage", kind: "partial", services: ["Fibre", "Voice"], area: "Northfield", places: { fibre: [], towers: [] }, status: "open",
       createdAt: NOW, resolvedAt: null, scheduledStart: null, scheduledEnd: null, entries: [{ id: "id-2", text: "Slow.", at: NOW }],
     });
   });
@@ -628,7 +629,7 @@ describe("public shape", () => {
   it("contains only the allow-listed fields and never who posted", () => {
     const [out] = toPublicNotices([stored as Notice], NOW);
     expect(Object.keys(out).sort()).toEqual(
-      ["area", "category", "createdAt", "entries", "id", "kind", "resolvedAt", "scheduledEnd", "scheduledStart", "services", "status"],
+      ["area", "category", "createdAt", "entries", "id", "kind", "places", "resolvedAt", "scheduledEnd", "scheduledStart", "services", "status"],
     );
     expect(Object.keys(out.entries[0]).sort()).toEqual(["at", "text"]);
     const json = JSON.stringify(out);

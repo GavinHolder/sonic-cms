@@ -12,9 +12,11 @@
  */
 
 import { addNoticeEntry, closeNotice, createNotice, reopenNotice, setNoticeSchedule, type CreateNoticeInput, type NoticeChange } from "@/lib/status-notices";
-import { createNoticeSchema, type NoticePatch } from "@/lib/status-notices-schemas";
+import { bodyHasPlaceIds, createNoticeSchema, type NoticePatch } from "@/lib/status-notices-schemas";
 import { changeStatusNotices } from "@/lib/status-notices-server";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
+import { listCoverageAreaOptions } from "@/lib/coverage-areas";
+import { withinCoverageTimeout } from "@/lib/coverage-timeout";
 
 /** The audit action recorded for each kind of PATCH. */
 export function noticePatchAuditAction(patch: NoticePatch): "close" | "reopen" | "edit_times" {
@@ -22,13 +24,21 @@ export function noticePatchAuditAction(patch: NoticePatch): "close" | "reopen" |
 }
 
 /**
- * Validation for a new notice, with the service names known right now.
- * Services must be known names, unless the feed's names cannot be read at all
- * (monitoring unreachable): staff must still be able to post during that outage.
+ * Validation for a new notice: reads the service names known right now, then
+ * returns the schema for one raw input (a request body, or what the bot collected).
+ * - Services must be known names, unless the feed's names cannot be read at all
+ *   (monitoring unreachable): staff must still be able to post during that outage.
+ * - The coverage map list is read only when places were picked, and never for long:
+ *   a notice without places (free-text "other area" only) posts without the database,
+ *   and one with places is refused if the list cannot be read in time.
+ * The returned function never throws.
  */
 export async function currentCreateNoticeSchema() {
   const known = await getKnownStatusServices();
-  return createNoticeSchema(known.complete ? known.names : null);
+  return async (raw: unknown) => {
+    const areas = bodyHasPlaceIds(raw) ? await withinCoverageTimeout(listCoverageAreaOptions()).catch(() => null) : null;
+    return createNoticeSchema(known.complete ? known.names : null, areas);
+  };
 }
 
 /** Post a new notice. `input` has passed currentCreateNoticeSchema(). The time and ids are the server's. */

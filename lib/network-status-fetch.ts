@@ -12,7 +12,8 @@ import { readCappedText } from "@/lib/capped-body";
 import { isBlockedIp } from "@/lib/safe-webhook";
 import { readNavbarConfig } from "@/lib/navbar-config-server";
 import { readStatusNotices } from "@/lib/status-notices-server";
-import { toPublicNotices } from "@/lib/status-notices";
+import { noticePlaceRows, toPublicNotices } from "@/lib/status-notices";
+import { isCoverageMapEnabled } from "@/lib/coverage-areas";
 import { buildBanner, readSiteNoticeSettings } from "@/lib/site-notices";
 import {
   isPrivateAddress,
@@ -156,10 +157,13 @@ export async function getNetworkStatus(options: { detail?: boolean } = {}): Prom
   };
   // Without `detail` (the navbar button's poll) only the states travel: they are
   // already combined with the notices, so the lists themselves are left out.
-  return {
-    enabled: true,
-    status: options.detail ? full : { ...full, notices: [], activeIncidents: [], recentIncidents: [] },
-  };
+  if (!options.detail) {
+    return { enabled: true, status: { ...full, notices: [], activeIncidents: [], recentIncidents: [] } };
+  }
+  // The status page links to the coverage map under a notice's places. The switch is
+  // only looked up when some notice has places to show (it never throws or waits long).
+  const coverageEnabled = full.notices.some((n) => noticePlaceRows(n).length > 0) ? await isCoverageMapEnabled() : false;
+  return { enabled: true, status: { ...full, coverageEnabled } };
 }
 
 // The feed's service names from the last time it could be read, kept so staff can

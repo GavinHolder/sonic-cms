@@ -22,6 +22,8 @@ import {
   cleanLine,
   isRecord,
   maintenancePhase,
+  noticePlaceNames,
+  noticePlaceTitle,
   type Notice,
   type NoticeKind,
 } from "@/lib/status-notices";
@@ -79,6 +81,7 @@ export interface BannerItem {
   kind: NoticeKind;
   phase: BannerPhase | null;
   services: string[];
+  /** The places affected as one line (see noticePlaceTitle): coverage map places, then the other area. Empty for none. */
   area: string;
   /** Latest update, shortened. */
   summary: string;
@@ -159,7 +162,7 @@ export function buildBanner(notices: readonly Notice[], settings: SiteNoticeSett
       kind: notice.kind,
       phase,
       services: [...notice.services],
-      area: notice.area,
+      area: noticePlaceTitle(noticePlaceNames(notice)).slice(0, MAX_NOTICE_AREA),
       summary: truncateSummary(latest.text),
       updatedAt: latest.at,
       scheduledStart: notice.scheduledStart,

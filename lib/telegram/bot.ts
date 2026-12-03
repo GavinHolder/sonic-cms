@@ -238,7 +238,8 @@ function conversationDeps(bot: ConnectedBot, update: ParsedUpdate, request: Requ
       return parsed.success ? { ok: true, text: parsed.data.text } : { ok: false, message: firstIssue(parsed.error, "Enter a message.") };
     },
     createNotice: async (input) => {
-      const parsed = (await currentCreateNoticeSchema()).safeParse(input);
+      const schemaFor = await currentCreateNoticeSchema();
+      const parsed = (await schemaFor(input)).safeParse(input);
       if (!parsed.success) return { ok: false, message: firstIssue(parsed.error, "Check the details and try again.") };
       return saved("create", () => createStatusNotice(parsed.data));
     },

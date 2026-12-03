@@ -1,0 +1,155 @@
+/* Multi-select dropdown used on Admin → Network Status Updates (PlacePicker.tsx).
+   Colours come from the Bootstrap variables the admin already uses.
+   Layers: the open panel is the only floating part (z-index 10, inside its own stacking context). */
+
+.picker {
+  position: relative;
+  isolation: isolate;
+}
+
+.toggle {
+  position: relative;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 40px 8px 12px;
+  text-align: left;
+  color: var(--bs-body-color);
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  transition: border-color 150ms ease-out;
+}
+.toggle:hover:not(:disabled) { border-color: var(--bs-emphasis-color); }
+.toggle:active:not(:disabled) { background: var(--bs-tertiary-bg); }
+.toggle:disabled {
+  color: var(--bs-secondary-color);
+  background: var(--bs-secondary-bg);
+  cursor: not-allowed;
+}
+.toggle::after {
+  content: "";
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-70%) rotate(45deg);
+}
+.toggle[aria-expanded="true"]::after { transform: translateY(-20%) rotate(225deg); }
+.placeholder { color: var(--bs-secondary-color); }
+
+.toggle:focus-visible,
+.search:focus-visible,
+.option input:focus-visible,
+.remove:focus-visible {
+  outline: 3px solid var(--bs-primary);
+  outline-offset: 2px;
+}
+
+.menu {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  padding: 8px;
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg);
+  box-shadow: 0 8px 24px rgba(19, 31, 66, 0.14);
+}
+.search {
+  min-height: 44px;
+  margin-bottom: 6px;
+}
+.options {
+  max-height: 232px;
+  overflow: auto;
+}
+.groupHeading {
+  margin: 0;
+  padding: 10px 8px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bs-secondary-color);
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: var(--bs-border-radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.option:hover { background: var(--bs-tertiary-bg); }
+.option input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.optionDisabled {
+  color: var(--bs-secondary-color);
+  cursor: not-allowed;
+}
+.none {
+  padding: 12px 8px;
+  color: var(--bs-secondary-color);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 44px;
+  padding-left: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 999px;
+  overflow-wrap: anywhere;
+}
+.remove {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  transition: background-color 150ms ease-out;
+}
+.remove:hover { background: var(--bs-secondary-bg); }
+.remove:active { background: var(--bs-border-color); }
+
+.notice {
+  padding: 12px 14px;
+  font-size: 14.5px;
+  color: var(--bs-secondary-color);
+  border: 1px dashed var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .remove { transition: none; }
+}

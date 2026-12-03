@@ -282,6 +282,54 @@
   overflow-wrap: anywhere;
 }
 
+/* Places affected, under the messages of a staff-written notice. */
+.where {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ns-line);
+}
+.whereRow {
+  display: grid;
+  gap: 6px;
+}
+.whereLabel {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ns-muted);
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tag {
+  max-width: 100%;
+  padding: 4px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ns-text);
+  border: 1px solid var(--ns-line);
+  border-radius: 999px;
+  overflow-wrap: anywhere;
+}
+.mapLink {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+  font-weight: 700;
+  color: var(--ns-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mapLink:hover { color: #1d4ed8; }
+.mapLink:active { color: var(--ns-muted); }
+
 .empty {
   padding: 36px 24px;
   text-align: center;
@@ -334,6 +382,22 @@
     white-space: nowrap;
   }
   .heading { font-size: 24px; }
+}
+
+/* Phones: the label sits above its count so three tabs fit side by side. */
+@media (max-width: 520px) {
+  .tab {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 58px;
+    padding: 6px 4px;
+    font-size: 13px;
+  }
+  .count { margin-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

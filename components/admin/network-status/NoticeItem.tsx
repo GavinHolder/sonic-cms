@@ -5,6 +5,8 @@ import {
   MAINTENANCE_PHASE_LABELS,
   MAX_NOTICE_TEXT,
   maintenancePhase,
+  noticePlaceRows,
+  noticePlaceTitle,
   noticeTypeLabel,
   scheduleProblem,
   type Notice,
@@ -48,6 +50,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete }
   const autoClosed = !closedByStaff && phase === "completed";
   const open = !closedByStaff && !autoClosed;
   const uid = `notice-${notice.id}`;
+  const where = noticePlaceRows(notice);
 
   const openMode = (next: Mode, prefill = "") => {
     setText(prefill);
@@ -73,12 +76,17 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete }
       <div className="card-header py-2">
         <div className="d-flex flex-wrap align-items-center gap-2">
           <h3 className="h6 mb-0 me-auto" style={{ overflowWrap: "anywhere" }}>
-            {notice.area !== "" ? notice.area : notice.services.join(" • ")}
+            {where.length > 0 ? noticePlaceTitle(where.flatMap((row) => row.names)) : notice.services.join(" • ")}
           </h3>
           {phase !== null && !closedByStaff && <span className={`badge ${PHASE_BADGE[phase]}`}>{MAINTENANCE_PHASE_LABELS[phase]}</span>}
           {closedByStaff && <span className="badge text-bg-success">{isMaintenance ? "Completed" : "Resolved"}</span>}
         </div>
         <div className="small text-muted">{noticeTypeLabel(notice)} • {notice.services.join(", ")}</div>
+        {where.map((row) => (
+          <div className="small" key={row.label} style={{ overflowWrap: "anywhere" }}>
+            <span className="fw-semibold">{row.label}:</span> {row.names.join(", ")}
+          </div>
+        ))}
         {isMaintenance && windowText !== null && <div className="small" style={{ fontVariantNumeric: "tabular-nums" }}>{windowText}</div>}
         {phase === "overdue" && (
           <div className="small text-danger fw-semibold mt-1">

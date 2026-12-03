@@ -14,6 +14,12 @@ vi.mock('@/lib/status-notices-server', () => ({
   changeStatusNotices: vi.fn(),
 }))
 
+// Whether the coverage map page is on comes from the database: set per test here.
+const coverage = vi.hoisted(() => ({ enabled: false, calls: 0 }))
+vi.mock('@/lib/coverage-areas', () => ({
+  isCoverageMapEnabled: vi.fn(async () => { coverage.calls += 1; return coverage.enabled }),
+}))
+
 import { GET } from '@/app/api/public/network-status/route'
 
 const URL_ = 'http://localhost/api/public/network-status'
@@ -31,6 +37,8 @@ function notice(id: string, overrides: Partial<Notice> = {}): Notice {
 beforeEach(() => {
   config.value = { statusEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'] }
   store.notices = [notice('open'), notice('done', { status: 'resolved', resolvedAt: recent(1) })]
+  coverage.enabled = false
+  coverage.calls = 0
 })
 
 describe('GET /api/public/network-status — slim by default, full with ?detail=1', () => {
@@ -105,6 +113,45 @@ describe('GET /api/public/network-status — slim by default, full with ?detail=
     expect((await (await GET(new NextRequest(URL_))).json()).bannerStyle).toBe('bar')
     // Same list with ?detail=1.
     expect((await (await GET(new NextRequest(`${URL_}?detail=1`))).json()).banner).toHaveLength(2)
+  })
+
+  it('?detail=1 carries the places of each notice and whether the coverage map is on; the slim answer has neither', async () => {
+    const places = { fibre: [{ id: 'r1', name: 'Northfield' }], towers: [{ id: 't1', name: 'Hilltop tower' }] }
+    store.notices = [notice('where', { area: 'Riverside', places }), notice('plain')]
+    coverage.enabled = true
+
+    const detail = await (await GET(new NextRequest(`${URL_}?detail=1`))).json()
+    expect(detail.coverageEnabled).toBe(true)
+    expect(detail.notices[0].places).toEqual(places)
+    expect(detail.notices[0].area).toBe('Riverside')
+    // A notice stored before places existed (no `places` key at all) is sent with two empty lists.
+    expect(detail.notices[1].places).toEqual({ fibre: [], towers: [] })
+
+    coverage.enabled = false
+    expect((await (await GET(new NextRequest(`${URL_}?detail=1`))).json()).coverageEnabled).toBe(false)
+
+    const slim = await (await GET(new NextRequest(URL_))).json()
+    expect('coverageEnabled' in slim).toBe(false)
+    expect(slim.notices).toEqual([])
+    expect(JSON.stringify(slim)).not.toContain('Hilltop')
+  })
+
+  it('the coverage map switch is not looked up when no notice has a place to show', async () => {
+    const detail = await (await GET(new NextRequest(`${URL_}?detail=1`))).json()
+    expect(detail.coverageEnabled).toBe(false)
+    expect(coverage.calls).toBe(0)
+    await GET(new NextRequest(URL_))
+    expect(coverage.calls).toBe(0)
+  })
+
+  it('the website notice line uses the places, then falls back to the services', async () => {
+    config.value = { ...config.value, noticeShowOutages: true }
+    store.notices = [notice('where', { places: { fibre: [{ id: 'r1', name: 'Northfield' }], towers: [{ id: 't1', name: 'Hilltop tower' }] } })]
+    const [item] = (await (await GET(new NextRequest(URL_))).json()).banner
+    expect(item.area).toBe('Northfield, Hilltop tower')
+    expect(Object.keys(item).sort()).toEqual(
+      ['area', 'category', 'id', 'kind', 'phase', 'scheduledEnd', 'scheduledStart', 'services', 'summary', 'updatedAt'],
+    )
   })
 
   it('no website notices while the status feature itself is off, whatever the switches say', async () => {

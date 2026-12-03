@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [2026-12-03] v1.81.0 — Telegram status bot plugin
+## [2026-12-03] v1.82.0 — Telegram status bot plugin
 
 ### Added
 - New optional plugin, "Telegram Status Bot" (off by default). Switch it on in the Plugin Manager, then press "Set up" on its card.
@@ -24,6 +24,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bot uses the same rules and the same save functions as the Network Status Updates admin screen (now shared in `lib/status-notices-actions.ts`).
 - With the plugin switched off the bot does nothing, even if Telegram keeps calling.
 - No database schema change.
+
+---
+
+## [2026-12-03] v1.81.0 — Area picker for status updates
+
+### Added
+- Content > Network Status Updates > Post an update: when Fibre is ticked, "Fibre areas affected" lists the fibre areas on the coverage map (grouped by provider); when Wireless is ticked, "Wireless towers affected" lists the towers. Both are searchable multi-selects, up to 20 each. The free-text field stays as "Other area (optional)" for a place that is not on the coverage map yet.
+- The status page shows the chosen places under the update (Fibre areas, Wireless towers, Other). With more than three places the title shortens to "First, Second and N more". "View coverage map" shows when the Coverage Map feature is switched on.
+- The website notice line and the admin list use the same places.
+
+### Notes
+- The lists come straight from the coverage map (active fibre regions and active towers on an active map). Names are saved with the update, so renaming or removing a place later does not change updates already posted.
+- Updates posted before this version are unchanged. No database change.
+
+---
+
+## [2026-12-03] v1.80.2 — Status page tabs on phones
+
+### Fixed
+- Network status page: on phones the three tabs (Outages, Maintenance, Resolved) ran into each other. Below 520px each tab now shows its label above its count, so all three fit side by side.
 
 ---
 

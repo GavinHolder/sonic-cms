@@ -37,7 +37,8 @@ export async function POST(request: NextRequest) {
     const user = requireRole(request, "EDITOR");
     if (user instanceof NextResponse) return user;
 
-    // Same validation and the same create function as the Telegram status bot (lib/status-notices-actions.ts).
+    // Same validation and the same create function as the Telegram status bot (lib/status-notices-actions.ts):
+    // the known service names are read first, and the coverage map list only when places were picked.
     const body = await readValidBody(request, await currentCreateNoticeSchema());
     if (!body.ok) return body.response;
 
