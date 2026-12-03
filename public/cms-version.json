@@ -1,10 +1,11 @@
 {
-  "version": "1.78.0",
+  "version": "1.79.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
     "features": [
-      "Optional network status button in the navbar (off by default) with its own status page; set up in Content > Navbar"
+      "Redesigned network status page with Outages, Maintenance and Resolved tabs and a service filter",
+      "Staff can post outage, maintenance and information updates for visitors in Content > Network Status Updates"
     ],
     "bugfixes": [],
     "breaking": []

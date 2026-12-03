@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.79.0 — Status page redesign and staff updates
+
+### Added
+- The status page at `/network-status` has a new layout: a hero in the site's brand colour, three tabs (Outages, Maintenance, Resolved) with counts, a Service filter, and a card per incident. Times written by staff show in the visitor's own time zone.
+- Content > Network Status Updates: staff (Editor and above) can post updates for visitors. Each update has a category (Outage, Maintenance or Information), a type, the services affected, an optional area and a message, and can have follow-ups. An open outage update replaces the automatic card for the same service.
+- Maintenance updates have a planned start and optional end. They are cleared with "Mark maintenance completed", which adds a closing message. Maintenance past its planned end shows as Overdue in the admin until it is cleared or its times are changed; if nobody clears it within 24 hours of the planned end, visitors see it as completed.
+- Content > Navbar > Network Status Indicator: new "Extra services" field for services that are not in the monitoring feed.
+
+### Notes
+- Updates are stored in `data/status-notices.json` (newest 200 updates, 30 follow-ups each). No database change.
+- Visitors never receive who posted an update, device counts or the feed address.
+
+---
+
 ## [2026-12-03] v1.78.0 — Network status button in navbar
 
 ### Added
