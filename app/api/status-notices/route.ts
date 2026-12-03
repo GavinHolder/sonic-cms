@@ -9,9 +9,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
-import { createNotice } from "@/lib/status-notices";
-import { createNoticeSchema } from "@/lib/status-notices-schemas";
-import { changeStatusNotices, readStatusNotices } from "@/lib/status-notices-server";
+import { createStatusNotice, currentCreateNoticeSchema } from "@/lib/status-notices-actions";
+import { readStatusNotices } from "@/lib/status-notices-server";
 import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
 
@@ -38,13 +37,11 @@ export async function POST(request: NextRequest) {
     const user = requireRole(request, "EDITOR");
     if (user instanceof NextResponse) return user;
 
-    // Services must be known names, unless the feed's names cannot be read at all
-    // (monitoring unreachable): staff must still be able to post during that outage.
-    const known = await getKnownStatusServices();
-    const body = await readValidBody(request, createNoticeSchema(known.complete ? known.names : null));
+    // Same validation and the same create function as the Telegram status bot (lib/status-notices-actions.ts).
+    const body = await readValidBody(request, await currentCreateNoticeSchema());
     if (!body.ok) return body.response;
 
-    const result = await changeStatusNotices((notices, { now, newId }) => createNotice(notices, body.data, now, newId));
+    const result = await createStatusNotice(body.data);
     return noticeChangeResponse(request, user, "create", result, 201);
   } catch (error) {
     return noticeErrorResponse(error);

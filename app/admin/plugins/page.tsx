@@ -12,6 +12,7 @@ interface PluginManifest {
   canDisable: boolean;
   defaultEnabled: boolean;
   dependencies: string[];
+  requiresSetup?: boolean;
   settingsTabs: { id: string; label: string; icon: string }[];
   routes: { admin: string[] };
 }
@@ -98,6 +99,11 @@ export default function PluginsPage() {
     const adminRoutes = plugin.manifest.routes?.admin;
     if (adminRoutes?.length) return adminRoutes[0];
     return `/admin/plugins/${plugin.slug}/settings`;
+  }
+
+  // A plugin that needs a one-time setup shows "Set up" on its card until its config says it is done.
+  function needsSetup(plugin: Plugin): boolean {
+    return plugin.enabled && plugin.manifest.requiresSetup === true && plugin.config?.configured !== true;
   }
 
   const pluginsByTier = (tier: PluginManifest["tier"]) =>
@@ -208,10 +214,10 @@ export default function PluginsPage() {
                           {hasSettings(plugin) && (
                             <a
                               href={settingsHref(plugin)}
-                              className="btn btn-sm btn-outline-secondary flex-shrink-0"
+                              className={`btn btn-sm flex-shrink-0 ${needsSetup(plugin) ? "btn-primary" : "btn-outline-secondary"}`}
                             >
-                              <i className="bi bi-gear me-1" />
-                              Settings
+                              <i className={`bi ${needsSetup(plugin) ? "bi-magic" : "bi-gear"} me-1`} />
+                              {needsSetup(plugin) ? "Set up" : "Settings"}
                             </a>
                           )}
                         </div>

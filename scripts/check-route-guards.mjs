@@ -86,6 +86,7 @@ export const BASELINE_ALLOWLIST = Object.freeze({
   "app/api/coverage/lead/route.ts#POST": "Public: coverage-checker lead capture.",
   "app/api/calculator/quote-request/route.ts#POST": "Public: calculator quote request from site visitors.",
   "app/api/coverage-maps/public/[slug]/check/route.ts#POST": "Public: coverage lookup for the public coverage-map widget.",
+  "app/api/plugins/telegram-status-bot/webhook/route.ts#POST": "Called by Telegram, which has no session: authenticated by the X-Telegram-Bot-Api-Secret-Token header (32 random bytes, stored encrypted) compared in constant time before the body is read; 404 while the plugin is disabled or no bot is connected; only linked private chats can act (lib/telegram/bot.ts).",
   // ── Guarded, but by an idiom the recognizer deliberately does not accept ──
   "app/api/cron/seo-engine/route.ts#POST": "Bearer CRON_SECRET, else requireRole(EDITOR) inside `if (!isCron)` — conditional guard; unset CRON_SECRET fails closed to requireRole.",
   "app/api/seo/audit/route.ts#POST": "Bearer CRON_SECRET, else requireRole(EDITOR) inside `if (!isCron)` — conditional guard; unset CRON_SECRET fails closed to requireRole.",

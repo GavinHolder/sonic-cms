@@ -6,7 +6,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
-import { closeNotice, deleteNotice, reopenNotice, setNoticeSchedule } from "@/lib/status-notices";
+import { deleteNotice } from "@/lib/status-notices";
+import { noticePatchAuditAction, patchStatusNotice } from "@/lib/status-notices-actions";
 import { noticePatchSchema } from "@/lib/status-notices-schemas";
 import { changeStatusNotices } from "@/lib/status-notices-server";
 import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
@@ -25,13 +26,8 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     if (!body.ok) return body.response;
     const patch = body.data;
 
-    const result = await changeStatusNotices((notices, { now, newId }) => {
-      if (patch.action === "close") return closeNotice(notices, id, patch.message, now, newId);
-      if (patch.action === "reopen") return reopenNotice(notices, id);
-      return setNoticeSchedule(notices, id, patch.scheduledStart, patch.scheduledEnd);
-    });
-    const action = patch.action === "schedule" ? "edit_times" : patch.action;
-    return noticeChangeResponse(request, user, action, result);
+    const result = await patchStatusNotice(id, patch);
+    return noticeChangeResponse(request, user, noticePatchAuditAction(patch), result);
   } catch (error) {
     return noticeErrorResponse(error);
   }

@@ -45,6 +45,12 @@ export interface PluginManifest {
   tier: 'core' | 'free' | 'pro' | 'enterprise'
   canDisable: boolean
   defaultEnabled: boolean
+  /**
+   * True when the plugin needs a one-time setup after it is enabled. Until the plugin's
+   * config says `configured: true`, the Plugin Manager card shows "Set up" (linking to
+   * routes.admin[0]) in place of "Settings".
+   */
+  requiresSetup?: boolean
   /** Section types this plugin contributes to the "Add Section" picker */
   sectionTypes?: {
     id: string

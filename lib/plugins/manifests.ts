@@ -788,6 +788,48 @@ export const PROJECTS_MANIFEST: PluginManifest = {
 
 // ── Aggregate Export ─────────────────────────────────────────────────────────
 
+export const TELEGRAM_STATUS_BOT_MANIFEST: PluginManifest = {
+  id: 'telegram-status-bot',
+  name: 'Telegram Status Bot',
+  description: 'Post and update network status notices from Telegram. Needs a one-time setup after you switch it on.',
+  version: '1.0.0',
+  author: 'CMS Core',
+  icon: 'bi-telegram',
+  routes: {
+    admin: [
+      '/admin/features/telegram-status-bot',
+    ],
+    api: [
+      '/api/plugins/telegram-status-bot/status',
+      '/api/plugins/telegram-status-bot/setup',
+      '/api/plugins/telegram-status-bot/links',
+      '/api/plugins/telegram-status-bot/test',
+      '/api/plugins/telegram-status-bot/webhook',
+    ],
+    public: [],
+  },
+  sidebarItems: [{
+    parentId: 'features',
+    items: [
+      { id: 'telegram-status-bot', label: 'Telegram Status Bot', icon: 'bi-telegram', href: '/admin/features/telegram-status-bot' },
+    ],
+  }],
+  settingsTabs: [],
+  prismaModels: [],
+  dependencies: [],
+  coreMinVersion: '1.0.0',
+  touchesFiles: [
+    'app/admin/features/telegram-status-bot/page.tsx',
+    'lib/telegram/bot.ts',
+  ],
+  touchesModels: ['SystemSettings'],
+  touchesRoutes: ['/api/plugins/telegram-status-bot/**'],
+  tier: 'free',
+  canDisable: true,
+  defaultEnabled: false,
+  requiresSetup: true,
+}
+
 export const BUILTIN_MANIFESTS: PluginManifest[] = [
   // Core
   PAGES_MANIFEST,
@@ -809,4 +851,5 @@ export const BUILTIN_MANIFESTS: PluginManifest[] = [
   COVERAGE_MAPS_MANIFEST,
   PROJECTS_MANIFEST,
   POLICIES_MANIFEST,
+  TELEGRAM_STATUS_BOT_MANIFEST,
 ]
