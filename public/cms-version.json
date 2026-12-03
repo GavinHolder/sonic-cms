@@ -1,12 +1,12 @@
 {
-  "version": "1.80.2",
+  "version": "1.81.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
-    "features": [],
-    "bugfixes": [
-      "Network status page: tabs no longer overlap on phones"
+    "features": [
+      "Network status updates: choose the affected fibre areas and wireless towers from the coverage map"
     ],
+    "bugfixes": [],
     "breaking": []
   }
 }
