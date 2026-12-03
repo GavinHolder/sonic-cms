@@ -52,6 +52,12 @@ const menuItems: MenuItem[] = [
         href: "/admin/content/navbar",
       },
       {
+        id: "network-status",
+        label: "Network Status Updates",
+        icon: "bi-activity",
+        href: "/admin/content/network-status",
+      },
+      {
         id: "seo",
         label: "SEO",
         icon: "bi-search",

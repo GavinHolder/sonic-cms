@@ -12,7 +12,7 @@ import { authenticate, requireRole, handleApiError, errorResponse } from "@/lib/
 import { hasRole } from "@/lib/auth";
 import { type NavbarConfig } from "@/lib/navbar-config";
 import { readNavbarConfig as readConfig, writeNavbarConfig as writeConfig } from "@/lib/navbar-config-server";
-import { isStatusButtonStyle, validateStatusFeedUrl } from "@/lib/network-status";
+import { isStatusButtonStyle, normaliseExtraServices, validateStatusFeedUrl } from "@/lib/network-status";
 
 /**
  * GET /api/navbar
@@ -105,6 +105,9 @@ export async function PATCH(request: NextRequest) {
       }),
       ...(body.statusEnabled !== undefined && { statusEnabled: body.statusEnabled === true }),
       ...(isStatusButtonStyle(body.statusStyle) && { statusStyle: body.statusStyle }),
+      ...(body.statusExtraServices !== undefined && {
+        statusExtraServices: normaliseExtraServices(body.statusExtraServices),
+      }),
       statusFeedUrl,
       updatedAt: new Date().toISOString(),
     };

@@ -12,13 +12,32 @@
  *    counts (down, total, partial, maintenance, peak_down, peak_total, show_counts)
  *    and the feed address are never copied, so they cannot leak by omission.
  * 3. Every string is length-capped and every array is count-capped.
+ * 4. Staff-written notices (lib/status-notices.ts) and the live feed are combined
+ *    here and only here: mergeNoticesIntoStatus decides the displayed states,
+ *    buildStatusView decides which cards the status page shows.
  */
+
+import {
+  GENERAL_SERVICE,
+  MAX_SERVICE_NAME,
+  PUBLIC_PHASE_LABELS,
+  cleanLine,
+  isGeneralNotice,
+  maintenancePhase,
+  noticeEndedAt,
+  noticeLevel,
+  noticeTypeLabel,
+  sanitisePublicNotices,
+  serviceKey,
+  type NoticeLevel,
+  type PublicNotice,
+} from "@/lib/status-notices";
 
 export const NETWORK_STATES = ["operational", "degraded", "major", "maintenance", "unknown"] as const;
 export type NetworkState = (typeof NETWORK_STATES)[number];
 
 export type StatusTone = "ok" | "warn" | "down" | "neutral";
-export type StatusSymbol = "tick" | "exclamation" | "cross" | "wrench" | "question";
+export type StatusSymbol = "tick" | "exclamation" | "cross" | "wrench" | "question" | "info";
 
 export interface StatusMeta {
   /** Overall wording, e.g. the status page banner and the accessible name. */
@@ -58,6 +77,7 @@ export const STATUS_SYMBOL_PATHS: Record<StatusSymbol, string> = {
   cross: "M7 7l10 10M17 7L7 17",
   wrench: "M14.5 6.5a4 4 0 0 0-5 5L4.5 16.5v3h3l5-5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z",
   question: "M9.2 9a2.9 2.9 0 1 1 4.6 2.3c-1 .7-1.8 1.3-1.8 2.7M12 17.5h.01",
+  info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5.5M12 7.5h.01",
 };
 
 export const NETWORK_STATUS_API_PATH = "/api/public/network-status";
@@ -81,6 +101,8 @@ export interface NetworkStatus {
   recentIncidents: RecentIncident[];
   /** ISO time our server last asked upstream. */
   checkedAt: string;
+  /** Staff-written notices visitors may see (open, or resolved recently). Never from the feed. */
+  notices: PublicNotice[];
 }
 
 export function normaliseState(value: unknown): NetworkState {
@@ -90,7 +112,7 @@ export function normaliseState(value: unknown): NetworkState {
 }
 
 export function unknownStatus(checkedAt: string): NetworkStatus {
-  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt };
+  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [] };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -155,7 +177,7 @@ export function sanitiseStatusFeed(raw: unknown, checkedAt: string): NetworkStat
     if (recentIncidents.length === MAX_INCIDENTS) break;
   }
 
-  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt };
+  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [] };
 }
 
 /**
@@ -175,7 +197,9 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
       group: i.group, started_at: i.startedAt, ended_at: i.endedAt,
     })),
   };
-  return sanitiseStatusFeed(upstreamShaped, checkedAt);
+  // The proxy already combined feed and notices; states are kept as sent (each still
+  // has to be one of the five known states) and the notices go through their own allow-list.
+  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices) };
 }
 
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────
@@ -199,6 +223,20 @@ export function formatStatusTime(value: string | null | undefined, withYear = fa
   if (!t) return null;
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${t.day} ${MONTHS[t.month - 1]}${withYear ? ` ${t.year}` : ""}, ${pad(t.hour)}:${pad(t.minute)}`;
+}
+
+/** "09:42 · 03 Dec 2026" for an upstream wall-clock time. Null when unreadable. */
+export function formatFeedCardTime(value: string | null | undefined): string | null {
+  const t = parseWallClock(value);
+  if (!t) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(t.hour)}:${pad(t.minute)} · ${pad(t.day)} ${MONTHS[t.month - 1]} ${t.year}`;
+}
+
+/** Same layout for a Date in the viewer's own time zone (used for staff-written entries). */
+export function formatLocalCardTime(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())} · ${pad(date.getDate())} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 }
 
 /** Whole minutes between two upstream times; null when unreadable or negative. */
@@ -344,4 +382,420 @@ export function readNavbarStatusSettings(config: unknown): NavbarStatusSettings 
     enabled: source.statusEnabled === true,
     style: isStatusButtonStyle(source.statusStyle) ? source.statusStyle : "tag",
   };
+}
+
+// ── Combining staff-written notices with the live feed ──────────────────────
+
+/** major > degraded > maintenance > operational > unknown. */
+const STATE_RANK: Record<NetworkState, number> = { unknown: 0, operational: 1, maintenance: 2, degraded: 3, major: 4 };
+
+export function worseState(a: NetworkState, b: NetworkState): NetworkState {
+  return STATE_RANK[b] > STATE_RANK[a] ? b : a;
+}
+
+export const MAX_EXTRA_SERVICES = 8;
+
+/**
+ * Admin-defined services that are not in the monitoring feed (for example Voice).
+ * Accepts a list or text (one per line or comma separated). Each name is cleaned
+ * and capped at 40 characters; blanks, "General" and repeats (ignoring case) are
+ * dropped; at most 8 are kept.
+ */
+export function normaliseExtraServices(value: unknown): string[] {
+  const parts: unknown[] = typeof value === "string" ? value.split(/[\n,]/) : Array.isArray(value) ? value : [];
+  const seen = new Set<string>([serviceKey(GENERAL_SERVICE)]);
+  const names: string[] = [];
+  for (const part of parts.slice(0, 100)) {
+    if (typeof part !== "string") continue;
+    const name = cleanLine(part).slice(0, MAX_SERVICE_NAME).trim();
+    if (name === "" || seen.has(serviceKey(name))) continue;
+    seen.add(serviceKey(name));
+    names.push(name);
+    if (names.length === MAX_EXTRA_SERVICES) break;
+  }
+  return names;
+}
+
+/**
+ * The service names staff can pick and visitors can filter by: the feed's
+ * services first, then the extras that are not already a feed service
+ * (compared without regard to case).
+ */
+export function knownServiceNames(feedNames: readonly string[], extras: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const name of [...feedNames, ...normaliseExtraServices([...extras])]) {
+    if (seen.has(serviceKey(name))) continue;
+    seen.add(serviceKey(name));
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * The state an open notice stands for right now, or null when it changes nothing:
+ * information never does; maintenance does while it is in progress or overdue
+ * (scheduled and completed maintenance never change a state).
+ */
+export function noticeState(notice: PublicNotice, now: string | number): NetworkState | null {
+  if (notice.status !== "open") return null;
+  const level = noticeLevel(notice);
+  if (level === "major" || level === "degraded") return level;
+  if (level === "maintenance") {
+    const phase = maintenancePhase(notice, now);
+    return phase === "in_progress" || phase === "overdue" ? "maintenance" : null;
+  }
+  return null;
+}
+
+/**
+ * Combine the sanitised feed with the public notices into what visitors see.
+ *
+ * RULES:
+ * - Services = the feed's services, then the admin-defined extras not already in
+ *   the feed. An extra has no feed state: it is operational unless a notice says otherwise.
+ * - Overall state = the worse of the feed state and every open notice that
+ *   currently stands for a state (a "General" notice counts here and nowhere else).
+ * - Each service's state = the worse of its own state and every such notice that
+ *   lists it in `services`.
+ * - Feed unavailable ("unknown") + such notices → the state comes from the notices,
+ *   and a service named only in a notice is listed so it can still be picked.
+ *   Feed unavailable + no such notice → stays "unknown" (never a false green).
+ */
+export function mergeNoticesIntoStatus(
+  feed: NetworkStatus,
+  notices: PublicNotice[],
+  now: string | number,
+  extraServices: readonly string[] = [],
+): NetworkStatus {
+  let state = feed.state;
+  const byService = new Map<string, { name: string; state: NetworkState }>();
+  for (const notice of notices) {
+    const standsFor = noticeState(notice, now);
+    if (standsFor === null) continue;
+    state = worseState(state, standsFor);
+    if (isGeneralNotice(notice)) continue;
+    for (const service of notice.services) {
+      const key = serviceKey(service);
+      const seen = byService.get(key);
+      byService.set(key, { name: seen?.name ?? service, state: worseState(seen?.state ?? "unknown", standsFor) });
+    }
+  }
+
+  const feedKeys = new Set(feed.groups.map((g) => serviceKey(g.name)));
+  const extras: StatusGroup[] = knownServiceNames([], extraServices)
+    .filter((name) => !feedKeys.has(serviceKey(name)))
+    .map((name) => ({ name, state: "operational", since: null }));
+  const listed = [...feed.groups, ...extras];
+  const listedKeys = new Set(listed.map((g) => serviceKey(g.name)));
+
+  const groups: StatusGroup[] = listed.map((group) => {
+    const fromNotices = byService.get(serviceKey(group.name));
+    return fromNotices ? { ...group, state: worseState(group.state, fromNotices.state) } : group;
+  });
+  const noticeOnly: StatusGroup[] = [...byService.entries()]
+    .filter(([key]) => !listedKeys.has(key))
+    .map(([, service]) => ({ name: service.name, state: service.state, since: null }));
+
+  return { ...feed, state, groups: [...groups, ...noticeOnly].slice(0, MAX_GROUPS + MAX_EXTRA_SERVICES), notices };
+}
+
+// ── What the status page shows ──────────────────────────────────────────────
+
+export const STATUS_TABS = ["outages", "maintenance", "resolved"] as const;
+export type StatusTab = (typeof STATUS_TABS)[number];
+
+export const STATUS_TAB_LABELS: Record<StatusTab, string> = {
+  outages: "Outages",
+  maintenance: "Maintenance",
+  resolved: "Resolved",
+};
+
+export const STATUS_TAB_EMPTY: Record<StatusTab, string> = {
+  outages: "No current outages",
+  maintenance: "No maintenance planned",
+  resolved: "No resolved incidents",
+};
+
+export interface StatusCardEntry {
+  text: string;
+  /** ISO time (staff-written, show in the viewer's time zone) or null. */
+  at: string | null;
+  /** Ready-made time label (feed incidents, shown as sent) or null. */
+  timeLabel: string | null;
+}
+
+export interface StatusCard {
+  key: string;
+  source: "notice" | "feed";
+  /** Services the card is about (used by the service filter). */
+  services: string[];
+  /** True for a "General" notice: shown under every service filter. */
+  general: boolean;
+  /** The area when given, otherwise the service names joined with " • ". */
+  title: string;
+  /** e.g. "Full outage • Fibre, Voice", "Planned maintenance • Core", "Completed • Core". */
+  stateLine: string;
+  tone: StatusTone;
+  symbol: StatusSymbol;
+  /** "Scheduled" / "In progress" for current maintenance; null otherwise. */
+  phaseLabel: string | null;
+  /** Maintenance window (ISO UTC), shown in the viewer's time zone. Null for other cards. */
+  window: { start: string | null; end: string | null } | null;
+  /** Newest first. */
+  entries: StatusCardEntry[];
+}
+
+export type StatusView = Record<StatusTab, StatusCard[]>;
+
+const LEVEL_LOOK: Record<NoticeLevel, { tone: StatusTone; symbol: StatusSymbol }> = {
+  major: { tone: "down", symbol: "cross" },
+  degraded: { tone: "warn", symbol: "exclamation" },
+  maintenance: { tone: "neutral", symbol: "wrench" },
+  info: { tone: "neutral", symbol: "info" },
+};
+
+const RESOLVED_LOOK = { tone: "ok", symbol: "tick" } as const;
+
+function wallClockMs(value: string | null): number {
+  const t = parseWallClock(value);
+  return t ? Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second) : 0;
+}
+
+function isoMs(value: string | null): number {
+  const ms = value === null ? NaN : Date.parse(value);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+/** Standard wording for an incident the feed reported and nobody has written about. */
+export function autoIncidentText(service: string, state: NetworkState): string {
+  return state === "major"
+    ? `${service} is currently down. Affected clients will have limited or no connectivity. Our engineers are working to restore service as soon as possible. We apologise for the inconvenience.`
+    : `Part of the ${service} network is affected. Some clients may see slow or intermittent connectivity. Our engineers are working on it.`;
+}
+
+function autoResolvedText(incident: RecentIncident): string {
+  const minutes = incidentMinutes(incident.startedAt, incident.endedAt);
+  const end = parseWallClock(incident.endedAt);
+  if (minutes === null || !end) return "This incident has been resolved.";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `Resolved after ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Service was restored at ${pad(end.hour)}:${pad(end.minute)}.`;
+}
+
+/** Which tab a notice belongs to right now, with its state-line word and look. */
+function placeNotice(notice: PublicNotice, now: string | number) {
+  const level = noticeLevel(notice);
+  const phase = notice.category === "maintenance" ? maintenancePhase(notice, now) : null;
+  const endedAt = noticeEndedAt(notice, now);
+  if (endedAt !== null) {
+    // Closed by staff, or maintenance closed for display by the 24-hour safety net.
+    return {
+      tab: "resolved" as const,
+      word: notice.category === "maintenance" ? "Completed" : "Resolved",
+      look: RESOLVED_LOOK,
+      phaseLabel: null,
+      sortAt: isoMs(endedAt),
+    };
+  }
+  if (phase !== null) {
+    return {
+      tab: "maintenance" as const,
+      word: noticeTypeLabel(notice),
+      // Under way (or overdue) reads as a warning; merely scheduled stays neutral.
+      look: phase === "scheduled" ? LEVEL_LOOK.maintenance : ({ tone: "warn", symbol: "wrench" } as const),
+      phaseLabel: PUBLIC_PHASE_LABELS[phase],
+      sortAt: isoMs(notice.scheduledStart ?? notice.createdAt),
+    };
+  }
+  return {
+    tab: "outages" as const,
+    word: noticeTypeLabel(notice),
+    look: LEVEL_LOOK[level],
+    phaseLabel: null,
+    sortAt: isoMs(notice.entries[notice.entries.length - 1]?.at ?? notice.createdAt),
+  };
+}
+
+/**
+ * Build the Outages, Maintenance and Resolved lists for the status page.
+ *
+ * RULES:
+ * - Outages = open outage and information notices + the feed's active incidents,
+ *   except that a feed incident is hidden when an open outage notice lists that
+ *   incident's service (the staff-written card replaces the generic one). Newest first.
+ * - Maintenance = open maintenance that is scheduled, in progress or overdue
+ *   (overdue reads "In progress"), soonest first.
+ * - Resolved = notices closed by staff, maintenance closed by the 24-hour safety
+ *   net, and the feed's recent incidents. Newest first.
+ * - Staff times are real instants; feed times are wall-clock text with no zone,
+ *   so ordering between the two kinds is approximate.
+ */
+export function buildStatusView(status: NetworkStatus, now: string | number): StatusView {
+  type Item = { card: StatusCard; at: number };
+  const lists: Record<StatusTab, Item[]> = { outages: [], maintenance: [], resolved: [] };
+
+  for (const notice of status.notices) {
+    const place = placeNotice(notice, now);
+    lists[place.tab].push({
+      at: place.sortAt,
+      card: {
+        key: `notice-${notice.id}`,
+        source: "notice",
+        services: notice.services,
+        general: isGeneralNotice(notice),
+        title: notice.area !== "" ? notice.area : notice.services.join(" • "),
+        stateLine: `${place.word} • ${notice.services.join(", ")}`,
+        tone: place.look.tone,
+        symbol: place.look.symbol,
+        phaseLabel: place.phaseLabel,
+        window:
+          notice.category === "maintenance" && (notice.scheduledStart !== null || notice.scheduledEnd !== null)
+            ? { start: notice.scheduledStart, end: notice.scheduledEnd }
+            : null,
+        entries: [...notice.entries].reverse().map((e) => ({ text: e.text, at: e.at, timeLabel: null })),
+      },
+    });
+  }
+
+  const replaced = new Set(
+    status.notices
+      .filter((n) => n.status === "open" && n.category === "outage")
+      .flatMap((n) => n.services.map(serviceKey)),
+  );
+  const groupState = new Map(status.groups.map((g) => [serviceKey(g.name), g.state]));
+  const feedCard = (key: string, service: string, stateLine: string, look: { tone: StatusTone; symbol: StatusSymbol }, entry: StatusCardEntry): StatusCard => ({
+    key, source: "feed", services: [service], general: false, title: service, stateLine,
+    tone: look.tone, symbol: look.symbol, phaseLabel: null, window: null, entries: [entry],
+  });
+
+  status.activeIncidents.forEach((incident, i) => {
+    if (replaced.has(serviceKey(incident.group))) return;
+    const major = groupState.get(serviceKey(incident.group)) === "major";
+    lists.outages.push({
+      at: wallClockMs(incident.startedAt),
+      card: feedCard(
+        `feed-active-${i}-${incident.group}`,
+        incident.group,
+        `${major ? "Full outage" : "Partly affected"} • ${incident.group}`,
+        LEVEL_LOOK[major ? "major" : "degraded"],
+        { text: autoIncidentText(incident.group, major ? "major" : "degraded"), at: null, timeLabel: formatFeedCardTime(incident.startedAt) },
+      ),
+    });
+  });
+
+  status.recentIncidents.forEach((incident, i) => {
+    lists.resolved.push({
+      at: wallClockMs(incident.endedAt ?? incident.startedAt),
+      card: feedCard(
+        `feed-recent-${i}-${incident.group}`,
+        incident.group,
+        `Resolved • ${incident.group}`,
+        RESOLVED_LOOK,
+        { text: autoResolvedText(incident), at: null, timeLabel: formatFeedCardTime(incident.startedAt) },
+      ),
+    });
+  });
+
+  const cards = (list: Item[], newestFirst: boolean) =>
+    [...list].sort((a, b) => (newestFirst ? b.at - a.at : a.at - b.at)).map((item) => item.card);
+  return {
+    outages: cards(lists.outages, true),
+    maintenance: cards(lists.maintenance, false),
+    resolved: cards(lists.resolved, true),
+  };
+}
+
+/**
+ * True when a card shows under the picked service filter: always for "all
+ * services" (null), always for a "General" notice, otherwise when the picked
+ * service is one of the card's services.
+ */
+export function cardMatchesService(card: StatusCard, service: string | null): boolean {
+  if (service === null || card.general) return true;
+  return card.services.some((name) => serviceKey(name) === serviceKey(service));
+}
+
+// ── Text colour on the brand-coloured hero ──────────────────────────────────
+
+export const HERO_INK_LIGHT = "#fdfdfe";
+export const HERO_INK_DARK = "#131f42";
+
+function channelLuminance(value: number): number {
+  const c = value / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  return 0.2126 * channelLuminance(r) + 0.7152 * channelLuminance(g) + 0.0722 * channelLuminance(b);
+}
+
+function parseColour(value: string): [number, number, number] | null {
+  const text = value.trim().toLowerCase();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(text);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split("").map((c) => c + c).join("") : hex[1];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  const rgb = /^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/.exec(text);
+  if (rgb) {
+    const parts = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    return parts.every((n) => n <= 255) ? [parts[0], parts[1], parts[2]] : null;
+  }
+  return null;
+}
+
+export interface HeroInk {
+  /** Text colour with the higher contrast on the given background. */
+  text: string;
+  /** Contrast ratio of that text on the background. */
+  contrast: number;
+  /** True when the text is the light one (so shading behind it should be dark). */
+  light: boolean;
+}
+
+/**
+ * Pick near-white or dark navy text for a brand background, whichever contrasts
+ * more (WCAG relative luminance). An unreadable colour gives null so the caller
+ * can keep its safe fallback background instead of guessing.
+ */
+export function heroInkFor(background: string): HeroInk | null {
+  const bg = parseColour(background);
+  if (!bg) return null;
+  const ratio = (ink: string) => {
+    const [r, g, b] = parseColour(ink) as [number, number, number];
+    const a = relativeLuminance(r, g, b);
+    const z = relativeLuminance(bg[0], bg[1], bg[2]);
+    return (Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05);
+  };
+  const light = ratio(HERO_INK_LIGHT);
+  const dark = ratio(HERO_INK_DARK);
+  return light >= dark
+    ? { text: HERO_INK_LIGHT, contrast: light, light: true }
+    : { text: HERO_INK_DARK, contrast: dark, light: false };
+}
+
+/** Used for the hero when the brand colour is unreadable or no text colour reaches 4.5:1 on it. */
+export const HERO_FALLBACK_BACKGROUND = "#131f42";
+const HERO_MIN_CONTRAST = 4.5;
+
+export interface HeroColours {
+  /** Background to force, or null to keep the brand colour that was measured. */
+  background: string | null;
+  text: string;
+  /** True when the text is the light one. */
+  light: boolean;
+}
+
+/**
+ * Colours for the brand-coloured hero, given the brand colour as the browser
+ * resolved it. Text is always at least 4.5:1: for the few mid-tone colours where
+ * neither text colour gets there, and for anything unreadable, the hero falls
+ * back to dark navy with near-white text.
+ */
+export function heroColoursFor(brandBackground: string): HeroColours {
+  const ink = heroInkFor(brandBackground);
+  if (!ink || ink.contrast < HERO_MIN_CONTRAST) {
+    return { background: HERO_FALLBACK_BACKGROUND, text: HERO_INK_LIGHT, light: true };
+  }
+  return { background: null, text: ink.text, light: ink.light };
 }

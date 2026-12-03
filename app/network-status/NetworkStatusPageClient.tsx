@@ -1,66 +1,101 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import {
   STATUS_META,
   STATUS_SYMBOL_PATHS,
+  STATUS_TABS,
+  STATUS_TAB_EMPTY,
+  STATUS_TAB_LABELS,
   STATUS_TONE_COLOURS,
-  formatStatusTime,
-  incidentMinutes,
+  buildStatusView,
+  cardMatchesService,
+  heroColoursFor,
   unknownStatus,
   type NetworkState,
   type NetworkStatus,
-  type StatusGroup,
+  type StatusCard,
+  type StatusSymbol,
+  type StatusTab,
+  type StatusTone,
 } from "@/lib/network-status";
 import { useNetworkStatus } from "@/components/layout/useNetworkStatus";
+import LocalTime, { useHydrated } from "@/components/network-status/LocalTime";
 import styles from "./network-status.module.css";
 
 const REFRESH_SECONDS = 30;
 
 /** The page is always light, so every state uses its on-light colour. */
-function stateColour(state: NetworkState): CSSProperties {
-  return { "--ns-state": STATUS_TONE_COLOURS[STATUS_META[state].tone].onLight } as CSSProperties;
+function toneColour(tone: StatusTone): CSSProperties {
+  return { "--ns-state": STATUS_TONE_COLOURS[tone].onLight } as CSSProperties;
 }
 
-function joinNames(names: string[]): string {
-  if (names.length <= 1) return names.join("");
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+function Icon({ symbol, className }: { symbol: StatusSymbol; className?: string }) {
+  return (
+    <svg className={`${styles.icon} ${className ?? ""}`} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d={STATUS_SYMBOL_PATHS[symbol]} />
+    </svg>
+  );
 }
 
-function bannerDetail(status: NetworkStatus, unavailable: boolean): string {
-  if (unavailable || status.state === "unknown") {
-    return "We can’t read the live status right now. This page will keep trying.";
-  }
-  const affected = status.groups.filter((g) => g.state === "degraded" || g.state === "major").map((g) => g.name);
-  if (status.state === "operational") {
-    return status.groups.length > 0
-      ? `${joinNames(status.groups.map((g) => g.name))} ${status.groups.length === 1 ? "is" : "are"} running normally.`
-      : "Everything is running normally.";
-  }
-  if (status.state === "maintenance") return "Planned maintenance is under way. Some services may be interrupted.";
-  if (affected.length === 0) return "Our team is working on it.";
-  return `${joinNames(affected)} ${affected.length === 1 ? "is" : "are"} affected. Our team is working on it.`;
-}
-
-function sinceText(group: StatusGroup): string {
-  const when = formatStatusTime(group.since);
-  if (group.state === "unknown") return "No current reading";
-  if (!when) return group.state === "operational" ? "Running normally" : "Currently affected";
-  if (group.state === "operational") return `Stable since ${when}`;
-  if (group.state === "maintenance") return `In maintenance since ${when}`;
-  return `Affected since ${when}`;
-}
-
-function checkedText(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "Not checked yet";
-  const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
-  return `Last checked ${day}, ${time}`;
+function IncidentCard({ card }: { card: StatusCard }) {
+  const hydrated = useHydrated();
+  const planned = card.window;
+  return (
+    <article className={styles.card}>
+      <header className={styles.cardHead}>
+        <h3 className={styles.cardTitle}>{card.title}</h3>
+        <p className={styles.stateLine} style={toneColour(card.tone)}>
+          <Icon symbol={card.symbol} />
+          {card.stateLine}
+        </p>
+        {(card.phaseLabel !== null || planned !== null) && (
+          <p className={styles.window}>
+            {card.phaseLabel}
+            {hydrated && planned !== null && (
+              <>
+                {card.phaseLabel !== null && " · "}
+                {planned.start !== null && <>From <LocalTime iso={planned.start} format="short" /></>}
+                {planned.end !== null && <>{planned.start !== null ? " to " : "Until "}<LocalTime iso={planned.end} format="short" /></>}
+              </>
+            )}
+          </p>
+        )}
+      </header>
+      <div className={styles.cardBody}>
+        {card.entries.map((entry, i) => (
+          <div className={styles.entry} key={i}>
+            <span className={styles.entryTime}>
+              {entry.at !== null ? <LocalTime iso={entry.at} /> : entry.timeLabel}
+            </span>
+            <p className={styles.entryText}>{entry.text}</p>
+          </div>
+        ))}
+      </div>
+    </article>
+  );
 }
 
 export default function NetworkStatusPageClient({ initialStatus }: { initialStatus: NetworkStatus }) {
   const { status: live, isLoading, isError } = useNetworkStatus(true, REFRESH_SECONDS, initialStatus);
+  const [tab, setTab] = useState<StatusTab>("outages");
+  const [picked, setPicked] = useState<string | null>(null);
+  const pageRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Partial<Record<StatusTab, HTMLButtonElement | null>>>({});
+
+  // The hero takes the site's brand colour. Measure what the browser resolved it
+  // to and set a text colour that is at least 4.5:1 on it (rules in lib/network-status).
+  // .hero has no transition, so the measured value is the final one.
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    const hero = heroRef.current;
+    if (!page || !hero) return;
+    const colours = heroColoursFor(getComputedStyle(hero).backgroundColor);
+    if (colours.background !== null) page.style.setProperty("--ns-brand", colours.background);
+    page.style.setProperty("--ns-on-brand", colours.text);
+    page.style.setProperty("--ns-hero-shade", colours.light ? "rgba(19, 31, 66, 0.28)" : "rgba(253, 253, 254, 0.5)");
+  }, []);
 
   // Explicit states: a failed refresh shows "unavailable" rather than a stale reading.
   const unavailable = isError || (!isLoading && live === null);
@@ -68,89 +103,129 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
   const overall: NetworkState = unavailable ? "unknown" : status.state;
   const meta = STATUS_META[overall];
 
-  return (
-    <main className={styles.page}>
-      <div className={styles.inner}>
-        <h1 className={styles.title}>Network status</h1>
+  // The server's own clock decides which tab a notice is in, so server and browser agree.
+  const view = useMemo(() => buildStatusView(status, status.checkedAt), [status]);
+  const service = picked !== null && status.groups.some((g) => g.name === picked) ? picked : null;
+  const lists = useMemo(
+    () => Object.fromEntries(STATUS_TABS.map((t) => [t, view[t].filter((c) => cardMatchesService(c, service))])) as Record<StatusTab, StatusCard[]>,
+    [view, service],
+  );
+  const cards = lists[tab];
+  const scopeState = service === null ? overall : status.groups.find((g) => g.name === service)?.state ?? "unknown";
 
-        <div className={styles.banner} style={stateColour(overall)} role="status" aria-live="polite">
-          <svg className={styles.bannerIcon} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path d={STATUS_SYMBOL_PATHS[meta.symbol]} />
-          </svg>
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const index = STATUS_TABS.indexOf(tab);
+    const next =
+      event.key === "ArrowRight" ? STATUS_TABS[(index + 1) % STATUS_TABS.length]
+      : event.key === "ArrowLeft" ? STATUS_TABS[(index + STATUS_TABS.length - 1) % STATUS_TABS.length]
+      : event.key === "Home" ? STATUS_TABS[0]
+      : event.key === "End" ? STATUS_TABS[STATUS_TABS.length - 1]
+      : null;
+    if (next === null) return;
+    event.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
+
+  let emptyTitle = `${STATUS_TAB_EMPTY[tab]}${service !== null ? ` on ${service}` : ""}`;
+  let emptyText: string | null =
+    tab === "maintenance" ? "Planned work is listed here ahead of time."
+    : tab === "resolved" ? "Incidents from the last 30 days are listed here."
+    : scopeState === "operational" ? "Running normally."
+    : null;
+  let emptySymbol: StatusSymbol = tab === "outages" && scopeState === "operational" ? "tick" : "info";
+  if (isLoading) {
+    emptyTitle = "Checking status…";
+    emptyText = "One moment.";
+    emptySymbol = "question";
+  } else if (unavailable) {
+    emptyTitle = STATUS_META.unknown.label;
+    emptyText = "We can’t read the status right now. This page will keep trying.";
+    emptySymbol = "question";
+  } else if (tab === "outages" && scopeState === "unknown") {
+    emptyTitle = STATUS_META.unknown.label;
+    emptyText = "Live monitoring can’t be read right now. Updates from our team will still appear here.";
+    emptySymbol = "question";
+  }
+
+  return (
+    <main className={styles.page} ref={pageRef}>
+      <div className={styles.inner}>
+        <div className={styles.hero} ref={heroRef}>
           <div>
-            <strong className={styles.bannerLabel}>{isLoading ? "Checking status…" : meta.label}</strong>
-            <span className={styles.bannerSub}>{isLoading ? "One moment." : bannerDetail(status, unavailable)}</span>
+            <h1 className={styles.heroTitle}>Network status.</h1>
+            <p className={styles.summary} role="status" aria-live="polite">
+              <Icon symbol={meta.symbol} />
+              {isLoading ? "Checking status…" : meta.label}
+            </p>
+          </div>
+          <div className={styles.tabs} role="tablist" aria-label="Incident lists">
+            {STATUS_TABS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                id={`ns-tab-${t}`}
+                className={styles.tab}
+                aria-selected={tab === t}
+                aria-controls="ns-panel"
+                tabIndex={tab === t ? 0 : -1}
+                ref={(el) => { tabRefs.current[t] = el; }}
+                onClick={() => setTab(t)}
+                onKeyDown={onTabKey}
+              >
+                {STATUS_TAB_LABELS[t]}
+                <span className={styles.count}>{lists[t].length}</span>
+              </button>
+            ))}
           </div>
         </div>
 
-        <h2 className={styles.sectionLabel}>Services</h2>
-        {unavailable || status.groups.length === 0 ? (
-          <p className={styles.empty}>
-            {unavailable ? "Service details are unavailable at the moment." : "No services are listed yet."}
-          </p>
-        ) : (
-          <ul className={styles.grid}>
-            {status.groups.map((group, i) => (
-              <li className={styles.card} key={`${group.name}-${i}`}>
-                <div className={styles.cardRow}>
-                  <h3 className={styles.cardName}>{group.name}</h3>
-                  <span className={styles.chip} style={stateColour(group.state)}>
-                    {STATUS_META[group.state].serviceLabel}
-                  </span>
-                </div>
-                <span className={styles.small}>{sinceText(group)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {!unavailable && status.activeIncidents.length > 0 && (
-          <>
-            <h2 className={styles.sectionLabel}>Current incidents</h2>
-            <ul className={styles.list}>
-              {status.activeIncidents.map((incident, i) => {
-                const started = formatStatusTime(incident.startedAt, true);
+        <div className={styles.cols}>
+          <aside className={styles.panel} aria-labelledby="ns-service-title">
+            <h2 className={styles.panelTitle} id="ns-service-title">Service</h2>
+            <div className={styles.services}>
+              <button type="button" className={styles.service} aria-pressed={service === null} onClick={() => setPicked(null)}>
+                <span className={styles.serviceName}>All services</span>
+              </button>
+              {status.groups.map((group, i) => {
+                const groupMeta = STATUS_META[group.state];
                 return (
-                  <li className={styles.incident} key={`${incident.group}-${incident.startedAt ?? i}`}>
-                    <span className={styles.incidentName}>
-                      {incident.group}
-                      <span className={styles.chip} style={stateColour("major")}>Ongoing</span>
-                    </span>
-                    <span className={styles.small}>{started ? `Started ${started}` : "Start time not available"}</span>
-                  </li>
+                  <button
+                    key={`${group.name}-${i}`}
+                    type="button"
+                    className={styles.service}
+                    style={toneColour(groupMeta.tone)}
+                    aria-pressed={service === group.name}
+                    onClick={() => setPicked(group.name)}
+                  >
+                    <Icon symbol={groupMeta.symbol} className={styles.serviceIcon} />
+                    <span className={styles.serviceName}>{group.name}</span>
+                    <span className={styles.serviceState}>{groupMeta.serviceLabel}</span>
+                  </button>
                 );
               })}
-            </ul>
-          </>
-        )}
+            </div>
+          </aside>
 
-        <h2 className={styles.sectionLabel}>Past incidents</h2>
-        {unavailable || status.recentIncidents.length === 0 ? (
-          <p className={styles.empty}>
-            {unavailable ? "Incident history is unavailable at the moment." : "No recent incidents."}
-          </p>
-        ) : (
-          <ul className={styles.list}>
-            {status.recentIncidents.map((incident, i) => {
-              const started = formatStatusTime(incident.startedAt, true);
-              const minutes = incidentMinutes(incident.startedAt, incident.endedAt);
-              const parts = [started, minutes === null ? null : `lasted ${minutes} min`].filter(Boolean);
-              return (
-                <li className={styles.incident} key={`${incident.group}-${incident.startedAt ?? i}`}>
-                  <span className={styles.incidentName}>
-                    {incident.group}
-                    <span className={styles.chip} style={stateColour("operational")}>Resolved</span>
-                  </span>
-                  <span className={styles.small}>{parts.length > 0 ? parts.join(" · ") : "Time not available"}</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+          <section id="ns-panel" role="tabpanel" aria-labelledby={`ns-tab-${tab}`} tabIndex={0} className={styles.tabPanel}>
+            <div className={styles.top}>
+              <h2 className={styles.heading}>{STATUS_TAB_LABELS[tab]} • {service ?? "All services"}</h2>
+              <span className={styles.checked}>
+                Last checked <LocalTime iso={status.checkedAt} format="full" /> · updates every {REFRESH_SECONDS} seconds
+              </span>
+            </div>
 
-        <div className={styles.foot}>
-          <span suppressHydrationWarning>{checkedText(status.checkedAt)}</span>
-          <span>Updates automatically every {REFRESH_SECONDS} seconds</span>
+            {!isLoading && !unavailable && cards.length > 0 ? (
+              cards.map((card) => <IncidentCard card={card} key={card.key} />)
+            ) : (
+              <div className={styles.empty} style={toneColour(emptySymbol === "tick" ? "ok" : "neutral")}>
+                <Icon symbol={emptySymbol} className={styles.emptyIcon} />
+                <strong className={styles.emptyTitle}>{emptyTitle}</strong>
+                {emptyText !== null && <span className={styles.emptyText}>{emptyText}</span>}
+              </div>
+            )}
+          </section>
         </div>
       </div>
     </main>

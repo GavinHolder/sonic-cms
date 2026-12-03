@@ -134,3 +134,27 @@ describe('PATCH /api/navbar — status feed address', () => {
     expect(writeMock).not.toHaveBeenCalled()
   })
 })
+
+describe('PATCH /api/navbar — extra status services', () => {
+  it('an EDITOR can set them, and they are stored cleaned, de-duplicated and capped', async () => {
+    const res = await PATCH(patch({ statusExtraServices: [' Voice ', 'voice', '', 'General', 7, 'x'.repeat(60), ...Array.from({ length: 20 }, (_, i) => `Extra ${i}`)] }, UserRole.EDITOR))
+    expect(res.status).toBe(200)
+    const saved = written().statusExtraServices as string[]
+    expect(saved.slice(0, 3)).toEqual(['Voice', 'x'.repeat(40), 'Extra 0'])
+    expect(saved).toHaveLength(8)
+  })
+
+  it('accepts text with one per line or comma separated, and anything unreadable becomes an empty list', async () => {
+    await PATCH(patch({ statusExtraServices: 'Voice\nHosting, Email' }, UserRole.EDITOR))
+    expect(written().statusExtraServices).toEqual(['Voice', 'Hosting', 'Email'])
+    writeMock.mockClear()
+    await PATCH(patch({ statusExtraServices: { a: 1 } }, UserRole.EDITOR))
+    expect(written().statusExtraServices).toEqual([])
+  })
+
+  it('is left alone when the save does not mention it', async () => {
+    readMock.mockResolvedValue({ ...stored(), statusExtraServices: ['Voice'] })
+    await PATCH(patch({ statusEnabled: true }, UserRole.EDITOR))
+    expect(written().statusExtraServices).toEqual(['Voice'])
+  })
+})

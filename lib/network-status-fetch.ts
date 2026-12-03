@@ -9,8 +9,12 @@
 
 import { lookup } from "dns/promises";
 import { readNavbarConfig } from "@/lib/navbar-config-server";
+import { readStatusNotices } from "@/lib/status-notices-server";
+import { toPublicNotices } from "@/lib/status-notices";
 import {
   isPrivateAddress,
+  knownServiceNames,
+  mergeNoticesIntoStatus,
   sanitiseStatusFeed,
   unknownStatus,
   validateStatusFeedUrl,
@@ -117,18 +121,13 @@ export interface NetworkStatusResult {
   status: NetworkStatus;
 }
 
-/** Current status for visitors. Never throws. */
-export async function getNetworkStatus(): Promise<NetworkStatusResult> {
-  const config = await readNavbarConfig();
-  if (config.statusEnabled !== true) {
-    return { enabled: false, status: unknownStatus(new Date().toISOString()) };
-  }
-
-  const feedUrl = typeof config.statusFeedUrl === "string" ? config.statusFeedUrl.trim() : "";
-  if (feedUrl === "") return { enabled: true, status: unknownStatus(new Date().toISOString()) };
+/** The live feed part only (30s cache). Staff notices are added fresh on every call. */
+async function getFeedStatus(feedUrlSetting: unknown): Promise<NetworkStatus> {
+  const feedUrl = typeof feedUrlSetting === "string" ? feedUrlSetting.trim() : "";
+  if (feedUrl === "") return unknownStatus(new Date().toISOString());
 
   if (cache && cache.feedUrl === feedUrl && Date.now() - cache.at < STATUS_CACHE_SECONDS * 1000) {
-    return { enabled: true, status: cache.status };
+    return cache.status;
   }
 
   if (!inFlight || inFlight.feedUrl !== feedUrl) {
@@ -142,5 +141,64 @@ export async function getNetworkStatus(): Promise<NetworkStatusResult> {
       });
     inFlight = { feedUrl, promise };
   }
-  return { enabled: true, status: await inFlight.promise };
+  return inFlight.promise;
+}
+
+/**
+ * Current status for visitors: the cached feed combined with staff-written
+ * notices and the admin-defined extra services (rules in lib/network-status.ts).
+ * Never throws.
+ *
+ * Only the feed is cached in memory. Notices are read from their file on every
+ * call, so a notice that was just posted is never hidden by this cache and there
+ * is nothing to invalidate; visitors see it once the 30s HTTP cache of the proxy
+ * response has passed.
+ */
+export async function getNetworkStatus(): Promise<NetworkStatusResult> {
+  const config = await readNavbarConfig();
+  if (config.statusEnabled !== true) {
+    return { enabled: false, status: unknownStatus(new Date().toISOString()) };
+  }
+  const [feed, notices] = await Promise.all([getFeedStatus(config.statusFeedUrl), readStatusNotices()]);
+  rememberFeedNames(config.statusFeedUrl, feed);
+  const now = new Date().toISOString();
+  return {
+    enabled: true,
+    status: mergeNoticesIntoStatus(feed, toPublicNotices(notices, now), now, config.statusExtraServices ?? []),
+  };
+}
+
+// The feed's service names from the last time it could be read, kept so staff can
+// still pick the right services while the monitoring feed itself is unreachable.
+let lastFeedNames: { feedUrl: string; names: string[] } | null = null;
+
+function rememberFeedNames(feedUrlSetting: unknown, feed: NetworkStatus): void {
+  if (feed.groups.length === 0 || typeof feedUrlSetting !== "string") return;
+  lastFeedNames = { feedUrl: feedUrlSetting.trim(), names: feed.groups.map((g) => g.name) };
+}
+
+export interface KnownStatusServices {
+  /** Feed services (current, or last known) followed by the admin-defined extras. */
+  names: string[];
+  /**
+   * True when the feed's names are known, so a notice's services must be in `names`.
+   * False when they cannot be read at all (feed unreachable since the server started,
+   * or no feed address): any well-formed service name is then accepted.
+   */
+  complete: boolean;
+}
+
+/** The service names staff may post about. Never throws. */
+export async function getKnownStatusServices(): Promise<KnownStatusServices> {
+  const config = await readNavbarConfig();
+  const extras = config.statusExtraServices ?? [];
+  const feedUrl = typeof config.statusFeedUrl === "string" ? config.statusFeedUrl.trim() : "";
+  if (feedUrl === "") return { names: knownServiceNames([], extras), complete: false };
+
+  const feed = await getFeedStatus(feedUrl);
+  rememberFeedNames(feedUrl, feed);
+  const feedNames = feed.groups.length > 0
+    ? feed.groups.map((g) => g.name)
+    : lastFeedNames?.feedUrl === feedUrl ? lastFeedNames.names : [];
+  return { names: knownServiceNames(feedNames, extras), complete: feedNames.length > 0 };
 }

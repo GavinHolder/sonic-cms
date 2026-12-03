@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import type { NavbarConfig } from "@/lib/navbar-config";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
-import { NETWORK_STATUS_PAGE_PATH, validateStatusFeedUrl, type StatusButtonStyle } from "@/lib/network-status";
+import { NETWORK_STATUS_PAGE_PATH, normaliseExtraServices, validateStatusFeedUrl, type StatusButtonStyle } from "@/lib/network-status";
 
 interface NetworkStatusSettingsCardProps {
   config: NavbarConfig;
@@ -36,6 +37,9 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
+
+  // Kept as typed text so line breaks and commas survive while editing; the saved value is the cleaned list.
+  const [extraServicesText, setExtraServicesText] = useState(() => (config.statusExtraServices ?? []).join(String.fromCharCode(10)));
 
   const canEditFeed = role === "SUPER_ADMIN";
   const enabled = config.statusEnabled ?? false;
@@ -119,6 +123,28 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
               </div>
             )}
           </div>
+
+          <div className="mb-3">
+            <label className="form-label small fw-semibold" htmlFor="statusExtraServices">Extra services</label>
+            <textarea
+              className="form-control"
+              id="statusExtraServices"
+              rows={3}
+              value={extraServicesText}
+              aria-describedby="statusExtraServicesHelp"
+              onChange={(e) => {
+                setExtraServicesText(e.target.value);
+                setField("statusExtraServices", normaliseExtraServices(e.target.value));
+              }}
+            />
+            <div id="statusExtraServicesHelp" className="form-text">
+              Services that are not in the monitoring feed, for example Voice. One per line or comma separated, up to 8.
+            </div>
+          </div>
+
+          <p className="small mb-3">
+            <Link href="/admin/content/network-status">Write status updates for visitors</Link>
+          </p>
 
           <p className="text-muted small mb-1" style={{ lineHeight: 1.6 }}>
             The button always opens this site&apos;s own status page (<code>{NETWORK_STATUS_PAGE_PATH}</code>), which shows

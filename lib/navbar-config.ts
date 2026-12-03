@@ -80,6 +80,12 @@ export interface NavbarConfig {
    * Never sent to visitors: GET /api/navbar omits it for anonymous requests.
    */
   statusFeedUrl?: string;
+  /**
+   * Services that are not in the monitoring feed (for example a voice service).
+   * Shown in the public service filter and offered when staff post an update.
+   * At most 8 names, 40 characters each (see normaliseExtraServices).
+   */
+  statusExtraServices?: string[];
   /** ISO timestamp of last save */
   updatedAt: string;
 }
@@ -104,5 +110,6 @@ export const defaultNavbarConfig: NavbarConfig = {
   statusEnabled: false,
   statusStyle: "tag",
   statusFeedUrl: "",
+  statusExtraServices: [],
   updatedAt: new Date().toISOString(),
 };
