@@ -422,6 +422,16 @@ export default function Navbar() {
     window.location.assign("/#" + encodeURIComponent(id));
   };
 
+  // A CTA pointing at "#section" only resolves on the landing page; as a plain link it did
+  // nothing anywhere else. Route it through scrollToSection (scrolls in place, or goes to
+  // "/#section" from other pages). Any other href stays a normal link, as before.
+  const ctaSectionId = (() => {
+    const href = ctaConfig.href || "";
+    if (!href.startsWith("#") || href.length < 2) return null;
+    try { return decodeURIComponent(href.slice(1)); } catch { return href.slice(1); }
+  })();
+  const ctaLinkProps = ctaSectionId ? { onClick: () => scrollToSection(ctaSectionId) } : { href: ctaConfig.href };
+
   // Social icons configured for the tall navbar (only those with a URL)
   const activeSocials = TALL_SOCIALS.filter(({ key }) => socials[key]);
 
@@ -508,7 +518,7 @@ export default function Navbar() {
                 setToolsOpen={setToolsOpen} toolsRef={toolsRef} />
               {navbarStyleLoaded && ctaConfig.show && (
                 <div className="d-none d-md-block">
-                  <Button href={ctaConfig.href} variant={ctaStyleToVariant(ctaConfig.style)} size="sm">
+                  <Button {...ctaLinkProps} variant={ctaStyleToVariant(ctaConfig.style)} size="sm">
                     {ctaConfig.text}
                   </Button>
                 </div>
@@ -702,7 +712,7 @@ export default function Navbar() {
                       <motion.div className="px-4 py-2 text-center"
                         initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}
                         transition={{ duration: 0.2, delay: navLinks.length * 0.05 }}>
-                        <Button href={ctaConfig.href} variant={ctaStyleToVariant(ctaConfig.style)} size="sm" className="w-100">
+                        <Button {...ctaLinkProps} variant={ctaStyleToVariant(ctaConfig.style)} size="sm" className="w-100">
                           {ctaConfig.text}
                         </Button>
                       </motion.div>
