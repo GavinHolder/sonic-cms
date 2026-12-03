@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.80.1 — Status page navbar fix
+
+### Fixed
+- Network status page: the incident panel was a `<section>` element, so the site-wide full-screen section rule (100vh + scroll snap) applied to it and pulled the page up behind the navbar on load and on every scroll. It is now a plain block; the page starts below the navbar and scrolls normally.
+
+---
+
 ## [2026-12-03] v1.80.0 — Website notices
 
 ### Added

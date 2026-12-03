@@ -209,7 +209,7 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
             </div>
           </aside>
 
-          <section id="ns-panel" role="tabpanel" aria-labelledby={`ns-tab-${tab}`} tabIndex={0} className={styles.tabPanel}>
+          <div id="ns-panel" role="tabpanel" aria-labelledby={`ns-tab-${tab}`} tabIndex={0} className={styles.tabPanel}>
             <div className={styles.top}>
               <h2 className={styles.heading}>{STATUS_TAB_LABELS[tab]} • {service ?? "All services"}</h2>
               <span className={styles.checked}>
@@ -226,7 +226,7 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
                 {emptyText !== null && <span className={styles.emptyText}>{emptyText}</span>}
               </div>
             )}
-          </section>
+          </div>
         </div>
       </div>
     </main>
