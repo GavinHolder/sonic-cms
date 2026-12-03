@@ -86,6 +86,16 @@ export interface NavbarConfig {
    * At most 8 names, 40 characters each (see normaliseExtraServices).
    */
   statusExtraServices?: string[];
+  /**
+   * Website notices: a site-wide notice on public pages (rules in lib/site-notices.ts).
+   * Each kind has its own switch, all off by default. Only ever shown while
+   * statusEnabled is also true.
+   */
+  noticeShowOutages?: boolean;
+  noticeShowMaintenanceInProgress?: boolean;
+  noticeShowMaintenanceUpcoming?: boolean;
+  /** "bar" = slim bar fixed to the top of the screen; "popup" = card in the bottom corner. */
+  noticeStyle?: "bar" | "popup";
   /** ISO timestamp of last save */
   updatedAt: string;
 }
@@ -111,5 +121,9 @@ export const defaultNavbarConfig: NavbarConfig = {
   statusStyle: "tag",
   statusFeedUrl: "",
   statusExtraServices: [],
+  noticeShowOutages: false,
+  noticeShowMaintenanceInProgress: false,
+  noticeShowMaintenanceUpcoming: false,
+  noticeStyle: "bar",
   updatedAt: new Date().toISOString(),
 };

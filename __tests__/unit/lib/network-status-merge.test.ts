@@ -38,6 +38,7 @@ function feed(overrides: Partial<NetworkStatus> = {}): NetworkStatus {
     checkedAt: NOW,
     notices: [],
     generatedAt: NOW,
+    banner: [],
     ...overrides,
   };
 }

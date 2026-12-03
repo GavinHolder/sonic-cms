@@ -1,0 +1,184 @@
+/* Site-wide website notice. Both styles are fixed overlays: they never take part
+   in document flow, so no section height, scroll-snap point or existing element
+   changes size. Colours are local to the notice.
+
+   Stacking (the navbar is 1050, Bootstrap modals 1055, the site's lightbox 2000):
+   - bar 1052: above the navbar, below modals and the lightbox
+   - popup 1040: above page content, below the navbar and every overlay */
+
+.icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ── Bar across the top ───────────────────────────────────────────────────── */
+
+.bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1052;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 8px 4px 20px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: #fdfdfe;
+  background: var(--sn-tone);
+}
+.barText {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  color: #fdfdfe;
+  overflow-wrap: anywhere;
+}
+.barText strong { font-weight: 700; }
+.barLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #fdfdfe;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  border-radius: 8px;
+  transition: background-color 150ms ease-out;
+}
+.barLink:hover {
+  color: #fdfdfe;
+  background: rgba(253, 253, 254, 0.16);
+}
+.barLink:active { background: rgba(253, 253, 254, 0.26); }
+
+.dismiss {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+.bar .dismiss:hover { background: rgba(253, 253, 254, 0.16); }
+.bar .dismiss:active { background: rgba(253, 253, 254, 0.26); }
+.bar .dismiss:focus-visible,
+.barLink:focus-visible {
+  outline: 3px solid #fdfdfe;
+  outline-offset: -3px;
+}
+
+/* ── Popup in the corner ──────────────────────────────────────────────────── */
+
+.popup {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1040;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 360px;
+  max-width: calc(100vw - 40px);
+  padding: 14px 8px 14px 16px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #131f42;
+  background: #fdfdfe;
+  border: 1px solid #d5dae6;
+  border-left: 5px solid var(--sn-tone);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(19, 31, 66, 0.14);
+}
+.popupIcon {
+  margin-top: 2px;
+  color: var(--sn-tone);
+}
+.popupText {
+  flex: 1;
+  min-width: 0;
+}
+.popupTitle {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  color: #131f42;
+  overflow-wrap: anywhere;
+}
+.popupBody {
+  margin: 4px 0 4px;
+  font-size: 14.5px;
+  color: #48557a;
+  overflow-wrap: anywhere;
+}
+.popupLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #131f42;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.popupLink:hover { color: #1d4ed8; }
+.popup .dismiss {
+  margin: -8px 0 0;
+  color: #48557a;
+}
+.popup .dismiss:hover { background: #eceff5; }
+.popup .dismiss:active { background: #d5dae6; }
+.popup .dismiss:focus-visible,
+.popupLink:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* Opacity only: the bar's size is never animated, so its measured height is final. */
+@media (prefers-reduced-motion: no-preference) {
+  .bar,
+  .popup { animation: siteNoticeIn 200ms ease-out; }
+}
+@keyframes siteNoticeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .barLink,
+  .dismiss { transition: none; }
+}
+
+@media (max-width: 640px) {
+  .bar {
+    align-items: flex-start;
+    gap: 8px;
+    padding-left: 14px;
+    font-size: 14px;
+  }
+  .bar > .icon { margin-top: 10px; }
+  .barLink { padding: 0 4px; }
+  .popup {
+    right: 10px;
+    left: 10px;
+    bottom: 10px;
+    width: auto;
+    max-width: none;
+  }
+}

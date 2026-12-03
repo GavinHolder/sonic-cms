@@ -49,6 +49,7 @@ describe("sanitiseStatusFeed", () => {
       checkedAt: NOW,
       notices: [],
       generatedAt: NOW,
+      banner: [],
     });
   });
 
@@ -58,7 +59,7 @@ describe("sanitiseStatusFeed", () => {
     expect(json).not.toContain("19");
     expect(json).not.toContain("40");
     expect(Object.keys(sanitiseStatusFeed(FEED, NOW)).sort()).toEqual(
-      ["activeIncidents", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"],
+      ["activeIncidents", "banner", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"],
     );
   });
 
@@ -125,7 +126,7 @@ describe("parseNetworkStatus (our own proxy response)", () => {
   });
   it("drops anything extra and never trusts a garbage body", () => {
     const out = parseNetworkStatus({ ...sanitiseStatusFeed(FEED, NOW), total: 19, feedUrl: "https://example.com", groups: [{ name: "Core", state: "operational", since: null, down: 3 }] });
-    expect(Object.keys(out).sort()).toEqual(["activeIncidents", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"]);
+    expect(Object.keys(out).sort()).toEqual(["activeIncidents", "banner", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"]);
     expect(out.groups).toEqual([{ name: "Core", state: "operational", since: null }]);
     expect(parseNetworkStatus("<html>502</html>").state).toBe("unknown");
     expect(parseNetworkStatus({ state: "fine" }).state).toBe("unknown");

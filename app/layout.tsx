@@ -7,6 +7,7 @@ import "./globals.css";
 import "./sections.css";
 import React from "react";
 import Navbar from "@/components/layout/Navbar";
+import SiteNotice from "@/components/layout/SiteNotice";
 import ClientLayout from "@/components/layout/ClientLayout";
 import ScrollRestoration from "@/components/ScrollRestoration";
 import { headers } from "next/headers";
@@ -211,6 +212,7 @@ export default async function RootLayout({
             <ScrollRestoration />
             <ClientLayout showNavigation={!isAdminRoute}>
               {!isAdminRoute && <Navbar />}
+              {!isAdminRoute && <SiteNotice />}
               {isAdminRoute ? (
                 children
               ) : (

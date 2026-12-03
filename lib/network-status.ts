@@ -32,6 +32,7 @@ import {
   type NoticeLevel,
   type PublicNotice,
 } from "@/lib/status-notices";
+import { sanitiseBanner, type BannerItem } from "@/lib/site-notices";
 
 export const NETWORK_STATES = ["operational", "degraded", "major", "maintenance", "unknown"] as const;
 export type NetworkState = (typeof NETWORK_STATES)[number];
@@ -109,6 +110,11 @@ export interface NetworkStatus {
    * one instant, on the server and in the browser.
    */
   generatedAt: string;
+  /**
+   * Site-wide website notices (lib/site-notices.ts): already filtered by the
+   * admin's switches, most important first, at most 5. Empty when switched off.
+   */
+  banner: BannerItem[];
 }
 
 export function normaliseState(value: unknown): NetworkState {
@@ -118,7 +124,7 @@ export function normaliseState(value: unknown): NetworkState {
 }
 
 export function unknownStatus(checkedAt: string): NetworkStatus {
-  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [], generatedAt: checkedAt };
+  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [], generatedAt: checkedAt, banner: [] };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -183,7 +189,7 @@ export function sanitiseStatusFeed(raw: unknown, checkedAt: string): NetworkStat
     if (recentIncidents.length === MAX_INCIDENTS) break;
   }
 
-  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [], generatedAt: checkedAt };
+  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [], generatedAt: checkedAt, banner: [] };
 }
 
 /**
@@ -207,7 +213,7 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
   // has to be one of the five known states) and the notices go through their own allow-list.
   const generatedAt =
     typeof raw.generatedAt === "string" && !Number.isNaN(Date.parse(raw.generatedAt)) ? raw.generatedAt.slice(0, 40) : checkedAt;
-  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt };
+  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner) };
 }
 
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────

@@ -158,3 +158,42 @@ describe('PATCH /api/navbar — extra status services', () => {
     expect(written().statusExtraServices).toEqual(['Voice'])
   })
 })
+
+describe('PATCH /api/navbar — website notice settings', () => {
+  const SWITCHES = ['noticeShowOutages', 'noticeShowMaintenanceInProgress', 'noticeShowMaintenanceUpcoming'] as const
+
+  it('an EDITOR can switch each kind on and choose the style', async () => {
+    const res = await PATCH(patch({ noticeShowOutages: true, noticeShowMaintenanceInProgress: true, noticeShowMaintenanceUpcoming: false, noticeStyle: 'popup' }, UserRole.EDITOR))
+    expect(res.status).toBe(200)
+    expect(written()).toMatchObject({ noticeShowOutages: true, noticeShowMaintenanceInProgress: true, noticeShowMaintenanceUpcoming: false, noticeStyle: 'popup' })
+  })
+
+  it.each(SWITCHES.flatMap((key) => ['yes', 1, 'true', null, {}].map((bad) => [key, bad] as const)))(
+    '%s = %j is refused with 400 and nothing is written',
+    async (key, bad) => {
+      const res = await PATCH(patch({ [key]: bad }, UserRole.EDITOR))
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.field).toBe(key)
+      expect(writeMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['banner', 'Bar', 'modal', '', 7, null, ['bar']])('noticeStyle = %j is refused with 400 and nothing is written', async (bad) => {
+    const res = await PATCH(patch({ noticeStyle: bad }, UserRole.EDITOR))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.field).toBe('noticeStyle')
+    expect(writeMock).not.toHaveBeenCalled()
+  })
+
+  it('are left alone when the save does not mention them', async () => {
+    readMock.mockResolvedValue({ ...stored(), noticeShowOutages: true, noticeStyle: 'popup' })
+    await PATCH(patch({ statusEnabled: true }, UserRole.EDITOR))
+    expect(written()).toMatchObject({ noticeShowOutages: true, noticeStyle: 'popup' })
+  })
+
+  it('anonymous and VIEWER cannot change them', async () => {
+    expect((await PATCH(patch({ noticeShowOutages: true }))).status).toBe(401)
+    expect((await PATCH(patch({ noticeShowOutages: true }, UserRole.VIEWER))).status).toBe(403)
+    expect(writeMock).not.toHaveBeenCalled()
+  })
+})

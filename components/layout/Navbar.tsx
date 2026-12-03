@@ -424,6 +424,8 @@ export default function Navbar() {
       className={`navbar fixed-top ${effectiveScrolled ? "navbar-scrolled" : "navbar-transparent"}`}
       style={{
         padding: isTall ? "0" : "1rem 0", zIndex: 1050, overflow: "visible", height: `${navbarHeight}px`,
+        // Sits below the website notice bar while one is showing; 0px (as before) otherwise.
+        top: "var(--site-notice-offset, 0px)",
         // Only add the hide/reveal transform + transition when the mode is enabled, so the
         // default navbar's inline style is byte-for-byte unchanged when hideOverHero is off.
         ...(hideOverHero

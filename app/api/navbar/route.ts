@@ -13,6 +13,7 @@ import { hasRole } from "@/lib/auth";
 import { type NavbarConfig } from "@/lib/navbar-config";
 import { readNavbarConfig as readConfig, writeNavbarConfig as writeConfig } from "@/lib/navbar-config-server";
 import { isStatusButtonStyle, normaliseExtraServices, validateStatusFeedUrl } from "@/lib/network-status";
+import { SITE_NOTICE_SWITCH_KEYS, isSiteNoticeStyle } from "@/lib/site-notices";
 
 /**
  * GET /api/navbar
@@ -73,6 +74,16 @@ export async function PATCH(request: NextRequest) {
       statusFeedUrl = requested;
     }
 
+    // Website notices: each switch must be true/false and the style one of the known ones.
+    for (const key of SITE_NOTICE_SWITCH_KEYS) {
+      if (body[key] !== undefined && typeof body[key] !== "boolean") {
+        return errorResponse("VALIDATION_ERROR", "Website notice switches must be on or off.", 400, key);
+      }
+    }
+    if (body.noticeStyle !== undefined && !isSiteNoticeStyle(body.noticeStyle)) {
+      return errorResponse("VALIDATION_ERROR", "Choose a notice style: bar or popup.", 400, "noticeStyle");
+    }
+
     const updated: NavbarConfig = {
       ...current,
       ...(body.logoSrc !== undefined && { logoSrc: String(body.logoSrc) }),
@@ -108,6 +119,8 @@ export async function PATCH(request: NextRequest) {
       ...(body.statusExtraServices !== undefined && {
         statusExtraServices: normaliseExtraServices(body.statusExtraServices),
       }),
+      ...Object.fromEntries(SITE_NOTICE_SWITCH_KEYS.filter((key) => body[key] !== undefined).map((key) => [key, body[key] === true])),
+      ...(isSiteNoticeStyle(body.noticeStyle) && { noticeStyle: body.noticeStyle }),
       statusFeedUrl,
       updatedAt: new Date().toISOString(),
     };

@@ -14,19 +14,20 @@ export function useHydrated(): boolean {
   return useSyncExternalStore(subscribe, () => true, () => false);
 }
 
-export type LocalTimeFormat = "card" | "short" | "full";
+export type LocalTimeFormat = "card" | "short" | "full" | "time";
 
-/** "card": 09:42 · 03 Dec 2026 — "short": 4 Dec, 22:00 — "full": 4 Dec 2026, 22:00. Empty when unreadable. */
+/** "card": 09:42 · 03 Dec 2026 — "short": 4 Dec, 22:00 — "full": 4 Dec 2026, 22:00 — "time": 22:00. Empty when unreadable. */
 export function formatLocalTime(iso: string, format: LocalTimeFormat): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   if (format === "card") return formatLocalCardTime(date);
+  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (format === "time") return time;
   const day = date.toLocaleDateString(undefined, {
     day: "numeric",
     month: "short",
     ...(format === "full" ? { year: "numeric" as const } : {}),
   });
-  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
   return `${day}, ${time}`;
 }
 
