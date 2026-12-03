@@ -1,12 +1,12 @@
 {
-  "version": "1.77.1",
+  "version": "1.78.0",
   "upstreamVersion": "1.72.0",
-  "date": "2026-12-01",
+  "date": "2026-12-03",
   "changelog": {
-    "features": [],
-    "bugfixes": [
-      "Only a Super Admin can save Email & SMTP settings or send a test email; other roles see the tab read-only"
+    "features": [
+      "Optional network status button in the navbar (off by default) with its own status page; set up in Content > Navbar"
     ],
+    "bugfixes": [],
     "breaking": []
   }
 }

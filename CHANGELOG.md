@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.78.0 — Network status button in navbar
+
+### Added
+- Content > Navbar: optional "Network Status Indicator" (off by default). Shows a status button as the last item in the navbar, in one of three styles, coloured and marked by the current state. It opens the site's own status page at `/network-status`, which lists services, current incidents and past incidents and refreshes every 30 seconds.
+- The status is read by the server from a feed address set in the same card. Only a Super Admin can change that address. Visitors only receive service names, states and times; device counts and the feed address are never passed on. If the feed cannot be read, the button and page show "Status unavailable".
+
+### Notes
+- With the switch off nothing changes: no button, no status requests, and `/network-status` is a 404. A page with the slug `network-status` would be hidden by the new route.
+
+---
+
 ## [2026-12-01] v1.77.1 — Email settings restricted to Super Admin
 
 ### Fixed
