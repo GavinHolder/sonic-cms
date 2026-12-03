@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import Link from "next/link";
 import {
   STATUS_META,
   STATUS_SYMBOL_PATHS,
@@ -38,7 +39,10 @@ function Icon({ symbol, className }: { symbol: StatusSymbol; className?: string 
   );
 }
 
-function IncidentCard({ card }: { card: StatusCard }) {
+/** Same path as the public coverage map page (lib/coverage-areas.ts is server only, so it is not imported here). */
+const COVERAGE_PAGE_PATH = "/coverage";
+
+function IncidentCard({ card, coverageEnabled }: { card: StatusCard; coverageEnabled: boolean }) {
   const hydrated = useHydrated();
   const planned = card.window;
   return (
@@ -71,6 +75,20 @@ function IncidentCard({ card }: { card: StatusCard }) {
             <p className={styles.entryText}>{entry.text}</p>
           </div>
         ))}
+        {/* A div on purpose: the site styles every <section> as a full-screen snap section. */}
+        {card.where.length > 0 && (
+          <div className={styles.where}>
+            {card.where.map((row) => (
+              <div className={styles.whereRow} key={row.label}>
+                <span className={styles.whereLabel}>{row.label}</span>
+                <ul className={styles.tags}>
+                  {row.names.map((name, i) => <li className={styles.tag} key={`${i}-${name}`}>{name}</li>)}
+                </ul>
+              </div>
+            ))}
+            {coverageEnabled && <Link className={styles.mapLink} href={COVERAGE_PAGE_PATH}>View coverage map</Link>}
+          </div>
+        )}
       </div>
     </article>
   );
@@ -218,7 +236,7 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
             </div>
 
             {!isLoading && !unavailable && cards.length > 0 ? (
-              cards.map((card) => <IncidentCard card={card} key={card.key} />)
+              cards.map((card) => <IncidentCard card={card} key={card.key} coverageEnabled={status.coverageEnabled === true} />)
             ) : (
               <div className={styles.empty} style={toneColour(emptySymbol === "tick" ? "ok" : "neutral")}>
                 <Icon symbol={emptySymbol} className={styles.emptyIcon} />

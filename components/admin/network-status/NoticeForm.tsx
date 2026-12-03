@@ -1,20 +1,25 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import {
+  FIBRE_SERVICE_KEY,
   GENERAL_SERVICE,
   KINDS_BY_CATEGORY,
   MAX_NOTICE_AREA,
+  MAX_NOTICE_PLACES,
   MAX_NOTICE_SERVICES,
   MAX_NOTICE_TEXT,
   NOTICE_CATEGORIES,
   NOTICE_CATEGORY_LABELS,
   NOTICE_KIND_LABELS,
+  WIRELESS_SERVICE_KEY,
+  hasService,
   scheduleProblem,
   type NoticeCategory,
   type NoticeKind,
 } from "@/lib/status-notices";
-import { localInputToIso } from "./noticeClient";
+import { fetchPlaceChoices, localInputToIso, type PlaceChoices } from "./noticeClient";
+import PlacePicker, { type PlaceGroup } from "./PlacePicker";
 
 interface NoticeFormProps {
   /** Service names staff can pick (feed services, then the extra services). */
@@ -28,13 +33,36 @@ interface Draft {
   category: NoticeCategory | "";
   kind: NoticeKind | "";
   services: string[];
+  /** Ids chosen from the coverage map. Only sent while the matching service is ticked. */
+  fibreIds: string[];
+  towerIds: string[];
   area: string;
   start: string;
   end: string;
   text: string;
 }
 
-const EMPTY: Draft = { category: "", kind: "", services: [], area: "", start: "", end: "", text: "" };
+const EMPTY: Draft = { category: "", kind: "", services: [], fibreIds: [], towerIds: [], area: "", start: "", end: "", text: "" };
+
+/** Explicit states of the coverage map lists: never inferred from `choices` being empty. */
+interface PlacesLoad { isLoading: boolean; isError: boolean; choices: PlaceChoices }
+
+const NO_CHOICES: PlaceChoices = { fibre: [], towers: [] };
+
+/** Fibre areas under their provider, in the order sent. Areas with no provider go under "Fibre areas". */
+function fibreGroups(choices: PlaceChoices): PlaceGroup[] {
+  const groups: PlaceGroup[] = [];
+  for (const area of choices.fibre) {
+    const heading = area.group !== "" ? area.group : "Fibre areas";
+    const last = groups[groups.length - 1];
+    if (last && last.heading === heading) {
+      groups[groups.length - 1] = { ...last, options: [...last.options, { id: area.id, name: area.name }] };
+    } else {
+      groups.push({ heading, options: [{ id: area.id, name: area.name }] });
+    }
+  }
+  return groups;
+}
 
 /** Why the form cannot be posted yet, or null when it can. Mirrors the server's rules. */
 function missing(draft: Draft): string | null {
@@ -55,6 +83,33 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
   // Service names are free text, so ids are built from a generated id and the position, never the name.
   const serviceIdBase = useId();
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+
+  // The coverage map lists load once with the form. A failure never blocks posting:
+  // the pickers show a retry, and "Other area" still works on its own.
+  const [places, setPlaces] = useState<PlacesLoad>({ isLoading: true, isError: false, choices: NO_CHOICES });
+  const loaded = (choices: PlaceChoices | null): PlacesLoad =>
+    choices === null ? { isLoading: false, isError: true, choices: NO_CHOICES } : { isLoading: false, isError: false, choices };
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPlaceChoices().then((choices) => { if (!cancelled) setPlaces(loaded(choices)); });
+    return () => { cancelled = true; };
+  }, []);
+  const retryPlaces = useCallback(async () => {
+    setPlaces({ isLoading: true, isError: false, choices: NO_CHOICES });
+    setPlaces(loaded(await fetchPlaceChoices()));
+  }, []);
+
+  const fibreOptions = useMemo(() => fibreGroups(places.choices), [places.choices]);
+  const towerOptions = useMemo<PlaceGroup[]>(
+    () => (places.choices.towers.length > 0 ? [{ heading: "Towers", options: places.choices.towers }] : []),
+    [places.choices],
+  );
+  // The pickers follow the ticked services; a site with neither service never sees them.
+  const showFibre = hasService(draft.services, FIBRE_SERVICE_KEY);
+  const showTowers = hasService(draft.services, WIRELESS_SERVICE_KEY);
+  const canPickPlaces = hasService(services, FIBRE_SERVICE_KEY) || hasService(services, WIRELESS_SERVICE_KEY);
+  // Only ids that are still on the loaded list are sent (the server checks them again).
+  const known = (ids: string[], groups: PlaceGroup[]) => ids.filter((id) => groups.some((g) => g.options.some((o) => o.id === id)));
 
   const kinds = draft.category === "" ? [] : KINDS_BY_CATEGORY[draft.category];
   const isMaintenance = draft.category === "maintenance";
@@ -78,6 +133,10 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
       kind: draft.kind === "" ? null : draft.kind,
       services: draft.services,
       area: draft.area,
+      placeIds: {
+        fibre: showFibre ? known(draft.fibreIds, fibreOptions) : [],
+        towers: showTowers ? known(draft.towerIds, towerOptions) : [],
+      },
       text: draft.text,
       ...(isMaintenance ? { scheduledStart: localInputToIso(draft.start), scheduledEnd: localInputToIso(draft.end) } : {}),
     });
@@ -150,8 +209,50 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
           </div>
         </fieldset>
 
+        {showFibre && (
+          <PlacePicker
+            label="Fibre areas affected"
+            placeholder="Choose fibre areas"
+            searchLabel="Search fibre areas"
+            emptyText="No fibre areas on the coverage map yet."
+            loadingText="Loading areas…"
+            errorText="The fibre areas could not be loaded. You can still post with Other area."
+            groups={fibreOptions}
+            selected={draft.fibreIds}
+            max={MAX_NOTICE_PLACES}
+            isLoading={places.isLoading}
+            isError={places.isError}
+            onRetry={() => void retryPlaces()}
+            onChange={(ids) => set("fibreIds", ids)}
+          />
+        )}
+
+        {showTowers && (
+          <PlacePicker
+            label="Wireless towers affected"
+            placeholder="Choose towers"
+            searchLabel="Search towers"
+            emptyText="No towers on the coverage map yet."
+            loadingText="Loading towers…"
+            errorText="The towers could not be loaded. You can still post with Other area."
+            groups={towerOptions}
+            selected={draft.towerIds}
+            max={MAX_NOTICE_PLACES}
+            isLoading={places.isLoading}
+            isError={places.isError}
+            onRetry={() => void retryPlaces()}
+            onChange={(ids) => set("towerIds", ids)}
+          />
+        )}
+
+        {canPickPlaces && !showFibre && !showTowers && (
+          <p className="small text-muted border rounded px-3 py-2 mb-3" style={{ borderStyle: "dashed" }}>
+            Tick Fibre or Wireless to choose areas or towers from the coverage map.
+          </p>
+        )}
+
         <div className="mb-3">
-          <label className="form-label fw-semibold" htmlFor="noticeArea">Area affected (optional)</label>
+          <label className="form-label fw-semibold" htmlFor="noticeArea">Other area (optional)</label>
           <input
             type="text"
             className="form-control"
@@ -161,7 +262,7 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
             aria-describedby="noticeAreaHelp"
             onChange={(event) => set("area", event.target.value)}
           />
-          <div className="form-text" id="noticeAreaHelp">For example: Atholl, Sandton</div>
+          <div className="form-text" id="noticeAreaHelp">For a place that is not on the coverage map yet.</div>
         </div>
 
         {isMaintenance && (

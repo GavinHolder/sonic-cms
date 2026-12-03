@@ -24,6 +24,38 @@ export async function sendNotice(method: "POST" | "PATCH" | "DELETE", path: stri
   }
 }
 
+export interface PlaceChoice { id: string; name: string }
+export interface PlaceChoices {
+  /** Fibre areas with their provider ("" when none is set), in the order the server sent. */
+  fibre: Array<PlaceChoice & { group: string }>;
+  towers: PlaceChoice[];
+}
+
+function readChoices(raw: unknown): Array<PlaceChoice & { group: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    const o = typeof item === "object" && item !== null ? (item as { id?: unknown; name?: unknown; group?: unknown }) : {};
+    return typeof o.id === "string" && o.id !== "" && typeof o.name === "string" && o.name !== ""
+      ? [{ id: o.id, name: o.name, group: typeof o.group === "string" ? o.group : "" }]
+      : [];
+  });
+}
+
+/** The fibre areas and towers on the coverage map (GET /api/status-notices/areas). Null when they could not be loaded. Never throws. */
+export async function fetchPlaceChoices(): Promise<PlaceChoices | null> {
+  try {
+    const res = await fetchWithRefresh("/api/status-notices/areas");
+    if (!res.ok) return null;
+    const json: unknown = await res.json();
+    const data = typeof json === "object" && json !== null ? (json as { data?: unknown }).data : null;
+    if (typeof data !== "object" || data === null) return null;
+    const { fibre, towers } = data as { fibre?: unknown; towers?: unknown };
+    return { fibre: readChoices(fibre), towers: readChoices(towers).map(({ id, name }) => ({ id, name })) };
+  } catch {
+    return null;
+  }
+}
+
 /** Value of a datetime-local input (the user's own time zone) → ISO UTC, or null when empty or unreadable. */
 export function localInputToIso(value: string): string | null {
   if (value.trim() === "") return null;

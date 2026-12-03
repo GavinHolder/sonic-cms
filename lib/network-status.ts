@@ -26,10 +26,13 @@ import {
   maintenancePhase,
   noticeEndedAt,
   noticeLevel,
+  noticePlaceRows,
+  noticePlaceTitle,
   noticeTypeLabel,
   sanitisePublicNotices,
   serviceKey,
   type NoticeLevel,
+  type NoticePlaceRow,
   type PublicNotice,
 } from "@/lib/status-notices";
 import { isSiteNoticeStyle, sanitiseBanner, type BannerItem, type SiteNoticeStyle } from "@/lib/site-notices";
@@ -117,6 +120,12 @@ export interface NetworkStatus {
   banner: BannerItem[];
   /** How the website notice is shown ("bar" or "popup"), so a change reaches visitors on their next poll. */
   bannerStyle: SiteNoticeStyle;
+  /**
+   * True when the public coverage map page is switched on, so the status page can
+   * link to it. Only ever present on the detailed answer (the status page); the
+   * slim answer for the navbar button never carries it.
+   */
+  coverageEnabled?: boolean;
 }
 
 export function normaliseState(value: unknown): NetworkState {
@@ -215,7 +224,7 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
   // has to be one of the five known states) and the notices go through their own allow-list.
   const generatedAt =
     typeof raw.generatedAt === "string" && !Number.isNaN(Date.parse(raw.generatedAt)) ? raw.generatedAt.slice(0, 40) : checkedAt;
-  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner), bannerStyle: isSiteNoticeStyle(raw.bannerStyle) ? raw.bannerStyle : "bar" };
+  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner), bannerStyle: isSiteNoticeStyle(raw.bannerStyle) ? raw.bannerStyle : "bar", ...(raw.coverageEnabled === true ? { coverageEnabled: true } : {}) };
 }
 
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────
@@ -550,8 +559,10 @@ export interface StatusCard {
   services: string[];
   /** True for a "General" notice: shown under every service filter. */
   general: boolean;
-  /** The area when given, otherwise the service names joined with " • ". */
+  /** The places affected when given (see noticePlaceTitle), otherwise the service names joined with " • ". */
   title: string;
+  /** "Fibre areas" / "Wireless towers" / "Other" rows shown under the message. Empty when no place was given. */
+  where: NoticePlaceRow[];
   /** e.g. "Full outage • Fibre, Voice", "Planned maintenance • Core", "Completed • Core". */
   stateLine: string;
   tone: StatusTone;
@@ -656,6 +667,7 @@ export function buildStatusView(status: NetworkStatus, now: string | number = st
 
   for (const notice of status.notices) {
     const place = placeNotice(notice, now);
+    const where = noticePlaceRows(notice);
     lists[place.tab].push({
       at: place.sortAt,
       card: {
@@ -663,7 +675,8 @@ export function buildStatusView(status: NetworkStatus, now: string | number = st
         source: "notice",
         services: notice.services,
         general: isGeneralNotice(notice),
-        title: notice.area !== "" ? notice.area : notice.services.join(" • "),
+        title: where.length > 0 ? noticePlaceTitle(where.flatMap((row) => row.names)) : notice.services.join(" • "),
+        where,
         stateLine: `${place.word} • ${notice.services.join(", ")}`,
         tone: place.look.tone,
         symbol: place.look.symbol,
@@ -684,7 +697,7 @@ export function buildStatusView(status: NetworkStatus, now: string | number = st
   );
   const groupState = new Map(status.groups.map((g) => [serviceKey(g.name), g.state]));
   const feedCard = (key: string, service: string, stateLine: string, look: { tone: StatusTone; symbol: StatusSymbol }, entry: StatusCardEntry): StatusCard => ({
-    key, source: "feed", services: [service], general: false, title: service, stateLine,
+    key, source: "feed", services: [service], general: false, title: service, where: [], stateLine,
     tone: look.tone, symbol: look.symbol, phaseLabel: null, window: null, entries: [entry],
   });
 

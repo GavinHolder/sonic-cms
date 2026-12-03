@@ -23,6 +23,11 @@ vi.mock('@/lib/network-status-fetch', () => ({
   getKnownStatusServices: vi.fn(async () => ({ names: known.names, complete: known.complete })),
 }))
 
+// The coverage map list comes from the database: none is needed here (no places are picked).
+vi.mock('@/lib/coverage-areas', () => ({
+  listCoverageAreaOptions: vi.fn(async () => ({ fibre: [], towers: [], coverageEnabled: false })),
+}))
+
 // The audit log writes to the database: recorded here instead.
 const audit = vi.hoisted(() => ({ calls: [] as Array<{ user: { userId: string; role: string } | null; entry: Record<string, unknown> }> }))
 vi.mock('@/lib/audit-log', () => ({
@@ -131,7 +136,7 @@ describe('status notices — an EDITOR can run the whole life cycle', () => {
     expect(created.status).toBe(201)
     const notice = (await created.json()).data
     expect(notice).toEqual({
-      id: 'id-1', category: 'outage', kind: 'full', services: ['Fibre', 'Voice'], area: 'Northfield', status: 'open',
+      id: 'id-1', category: 'outage', kind: 'full', services: ['Fibre', 'Voice'], area: 'Northfield', places: { fibre: [], towers: [] }, status: 'open',
       createdAt: '2026-12-03T10:00:00.000Z', resolvedAt: null, scheduledStart: null, scheduledEnd: null,
       entries: [{ id: 'id-2', text: 'We are investigating.', at: '2026-12-03T10:00:00.000Z' }],
     })

@@ -14,6 +14,7 @@ import { createNoticeSchema } from "@/lib/status-notices-schemas";
 import { changeStatusNotices, readStatusNotices } from "@/lib/status-notices-server";
 import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
+import { listCoverageAreaOptions } from "@/lib/coverage-areas";
 
 export const dynamic = "force-dynamic";
 
@@ -40,8 +41,10 @@ export async function POST(request: NextRequest) {
 
     // Services must be known names, unless the feed's names cannot be read at all
     // (monitoring unreachable): staff must still be able to post during that outage.
-    const known = await getKnownStatusServices();
-    const body = await readValidBody(request, createNoticeSchema(known.complete ? known.names : null));
+    // The coverage map list is only needed when places were picked: if it cannot be
+    // read, a notice without places (free-text "other area" only) still posts.
+    const [known, areas] = await Promise.all([getKnownStatusServices(), listCoverageAreaOptions().catch(() => null)]);
+    const body = await readValidBody(request, createNoticeSchema(known.complete ? known.names : null, areas));
     if (!body.ok) return body.response;
 
     const result = await changeStatusNotices((notices, { now, newId }) => createNotice(notices, body.data, now, newId));
