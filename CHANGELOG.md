@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.80.0 — Website notices
+
+### Added
+- Content > Navbar: new "Website Notices" card. Shows a notice on every public page while a staff-written outage or maintenance update is open. Three switches, all off by default: Outages, Maintenance in progress, Maintenance coming up (from 3 days before the start).
+- Two styles: a slim bar fixed to the top of the screen, or a popup in the bottom corner. With several notices at once it shows one combined notice ("2 network notices"). "View details" opens the status page.
+- A visitor who dismisses a notice does not see it again unless a new update is posted on it.
+
+### Notes
+- Notices only show while the network status feature is switched on. With everything off nothing is rendered and no extra request is made.
+- The notice floats over the page: page layout and section heights do not change. While the bar is showing, the navbar sits directly below it.
+- Information updates and incidents that only exist in the monitoring feed never show as a notice.
+
+---
+
 ## [2026-12-03] v1.79.0 — Status page redesign and staff updates
 
 ### Added

@@ -1,11 +1,10 @@
 {
-  "version": "1.79.0",
+  "version": "1.80.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
     "features": [
-      "Redesigned network status page with Outages, Maintenance and Resolved tabs and a service filter",
-      "Staff can post outage, maintenance and information updates for visitors in Content > Network Status Updates"
+      "Website Notices: optional site-wide notice for outages and maintenance, as a top bar or a corner popup (off by default); set up in Content > Navbar"
     ],
     "bugfixes": [],
     "breaking": []
