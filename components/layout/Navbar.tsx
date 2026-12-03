@@ -6,7 +6,7 @@ import Link from "next/link";
 import { motion, AnimatePresence } from "motion/react";
 import Button from "@/components/ui/Button";
 import { getSections } from "@/lib/section-manager";
-import { scrollToSection as scrollToSectionUtil } from "@/lib/navigation-utils";
+import { scrollToSection as scrollToSectionUtil, LANDING_PAGE_PREVIEW_PATH } from "@/lib/navigation-utils";
 import { defaultNavbarConfig, type NavbarCtaButton } from "@/lib/navbar-config";
 import { readNavbarStatusSettings, type NavbarStatusSettings } from "@/lib/network-status";
 import NetworkStatusButton, { statusLogoDockClass } from "./NetworkStatusButton";
@@ -413,6 +413,11 @@ export default function Navbar() {
   const scrollToSection = (id: string) => {
     scrollToSectionUtil(id);
     setMobileOpen(false);
+    // Section ids only exist on the landing page. Anywhere else the link used to do
+    // nothing: go to "/#<id>" with a full load (the same way TemplateBlock leaves a page),
+    // where ScrollRestoration scrolls to the hash once the section has mounted.
+    if (document.getElementById(id) || pathname === "/" || pathname === LANDING_PAGE_PREVIEW_PATH) return;
+    window.location.assign("/#" + encodeURIComponent(id));
   };
 
   // Social icons configured for the tall navbar (only those with a URL)
