@@ -86,6 +86,7 @@ export default function WebsiteNoticesSettingsCard({ config, setField }: Website
           <p className="text-muted small mb-0" style={{ lineHeight: 1.6 }}>
             A visitor who dismisses a notice won&apos;t see it again unless a new update is posted on it.
             Notices come from the updates written under Network Status Updates; information updates never show here.
+            Changes can take up to a minute to reach visitors. Switching notices on for the first time shows on a visitor&apos;s next page load.
           </p>
         </div>
       </div>

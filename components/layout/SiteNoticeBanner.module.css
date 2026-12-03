@@ -173,6 +173,19 @@
     font-size: 14px;
   }
   .bar > .icon { margin-top: 10px; }
+  /* At most two lines on a phone, so the bar (and with it the navbar's offset) stays
+     short even at 320px; "View details" carries the rest. The clamp is visual only:
+     the full text stays in the accessibility tree. The space above and below is a
+     margin here, not padding, so a third line cannot show through it. */
+  .barText {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    margin: 8px 0;
+    padding: 0;
+  }
   .barLink { padding: 0 4px; }
   .popup {
     right: 10px;

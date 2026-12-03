@@ -97,6 +97,12 @@ describe('GET /api/public/network-status — slim by default, full with ?detail=
     const both = await (await GET(new NextRequest(URL_))).json()
     expect(both.banner.map((b: { id: string }) => b.id)).toEqual(['out', 'maint'])
     expect(both.notices).toEqual([])
+    // The chosen style travels with the list, so a change reaches visitors on their next poll.
+    expect(both.bannerStyle).toBe('bar')
+    config.value = { ...config.value, noticeStyle: 'popup' }
+    expect((await (await GET(new NextRequest(URL_))).json()).bannerStyle).toBe('popup')
+    config.value = { ...config.value, noticeStyle: 'modal' }
+    expect((await (await GET(new NextRequest(URL_))).json()).bannerStyle).toBe('bar')
     // Same list with ?detail=1.
     expect((await (await GET(new NextRequest(`${URL_}?detail=1`))).json()).banner).toHaveLength(2)
   })

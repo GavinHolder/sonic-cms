@@ -32,7 +32,7 @@ import {
   type NoticeLevel,
   type PublicNotice,
 } from "@/lib/status-notices";
-import { sanitiseBanner, type BannerItem } from "@/lib/site-notices";
+import { isSiteNoticeStyle, sanitiseBanner, type BannerItem, type SiteNoticeStyle } from "@/lib/site-notices";
 
 export const NETWORK_STATES = ["operational", "degraded", "major", "maintenance", "unknown"] as const;
 export type NetworkState = (typeof NETWORK_STATES)[number];
@@ -115,6 +115,8 @@ export interface NetworkStatus {
    * admin's switches, most important first, at most 5. Empty when switched off.
    */
   banner: BannerItem[];
+  /** How the website notice is shown ("bar" or "popup"), so a change reaches visitors on their next poll. */
+  bannerStyle: SiteNoticeStyle;
 }
 
 export function normaliseState(value: unknown): NetworkState {
@@ -124,7 +126,7 @@ export function normaliseState(value: unknown): NetworkState {
 }
 
 export function unknownStatus(checkedAt: string): NetworkStatus {
-  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [], generatedAt: checkedAt, banner: [] };
+  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [], generatedAt: checkedAt, banner: [], bannerStyle: "bar" };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -189,7 +191,7 @@ export function sanitiseStatusFeed(raw: unknown, checkedAt: string): NetworkStat
     if (recentIncidents.length === MAX_INCIDENTS) break;
   }
 
-  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [], generatedAt: checkedAt, banner: [] };
+  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [], generatedAt: checkedAt, banner: [], bannerStyle: "bar" };
 }
 
 /**
@@ -213,7 +215,7 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
   // has to be one of the five known states) and the notices go through their own allow-list.
   const generatedAt =
     typeof raw.generatedAt === "string" && !Number.isNaN(Date.parse(raw.generatedAt)) ? raw.generatedAt.slice(0, 40) : checkedAt;
-  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner) };
+  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner), bannerStyle: isSiteNoticeStyle(raw.bannerStyle) ? raw.bannerStyle : "bar" };
 }
 
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────

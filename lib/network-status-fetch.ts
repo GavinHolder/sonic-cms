@@ -145,12 +145,14 @@ export async function getNetworkStatus(options: { detail?: boolean } = {}): Prom
   const [feed, notices] = await Promise.all([getFeedStatus(config.statusFeedUrl), readStatusNotices()]);
   rememberFeedNames(config.statusFeedUrl, feed);
   const now = new Date().toISOString();
+  const noticeSettings = readSiteNoticeSettings(config);
   const full: NetworkStatus = {
     ...mergeNoticesIntoStatus(feed, toPublicNotices(notices, now), now, config.statusExtraServices ?? []),
     // Site-wide website notices: filtered here by the admin's switches, so a kind
     // that is switched off is never sent. Part of the slim answer too, so the
     // notice shares the navbar button's poll.
-    banner: buildBanner(notices, readSiteNoticeSettings(config), now),
+    banner: buildBanner(notices, noticeSettings, now),
+    bannerStyle: noticeSettings.style,
   };
   // Without `detail` (the navbar button's poll) only the states travel: they are
   // already combined with the notices, so the lists themselves are left out.

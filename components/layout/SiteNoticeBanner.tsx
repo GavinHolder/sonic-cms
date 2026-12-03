@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NETWORK_STATUS_PAGE_PATH } from "@/lib/network-status";
@@ -19,9 +19,22 @@ import { useNetworkStatus } from "./useNetworkStatus";
 import { dismissSiteNotices, useDismissedSiteNotices } from "./siteNoticeDismissals";
 import styles from "./SiteNoticeBanner.module.css";
 
-const REFRESH_SECONDS = 30;
 /** The one CSS variable the fixed navbar reads so it sits below the bar. Set only while the bar is on screen. */
 const OFFSET_VARIABLE = "--site-notice-offset";
+
+/**
+ * True while the navbar's mobile menu is open. The navbar locks page scroll for
+ * exactly that time (body overflow: hidden), which is the signal watched here; no
+ * navbar code is involved. Any other overlay that locks page scroll counts too.
+ */
+function subscribeToScrollLock(onChange: () => void): () => void {
+  if (typeof MutationObserver === "undefined") return () => undefined;
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.body, { attributes: true, attributeFilter: ["style"] });
+  return () => observer.disconnect();
+}
+const isScrollLocked = () => document.body.style.overflow === "hidden";
+const notScrollLocked = () => false;
 
 /** The line under the headline. Times are the visitor's own (this only ever renders in the browser). */
 function bodyText(item: BannerItem): string {
@@ -49,18 +62,24 @@ function Icon({ path, className }: { path: string; className?: string }) {
  * part in document flow, so no section, scroll-snap point or existing element
  * changes size. The bar publishes its measured height in --site-notice-offset on
  * <html> while it is on screen; the fixed navbar's `top` reads that variable
- * (0px when unset) and so sits just below the bar.
+ * (0px when unset) and so sits just below the bar. While the navbar's mobile menu
+ * is open the bar is taken off screen and the variable removed, so the menu is
+ * not pushed down; both come back when the menu closes.
+ *
+ * `style` is the saved style at page load; each poll's answer carries the current one.
  */
-export default function SiteNoticeBanner({ style }: { style: SiteNoticeStyle }) {
+export default function SiteNoticeBanner({ style: initialStyle }: { style: SiteNoticeStyle }) {
   const pathname = usePathname();
   // The status page already shows all of this in full.
   const active = pathname !== NETWORK_STATUS_PAGE_PATH;
-  const { status } = useNetworkStatus(active, REFRESH_SECONDS);
+  const { status } = useNetworkStatus(active);
+  const menuOpen = useSyncExternalStore(subscribeToScrollLock, isScrollLocked, notScrollLocked);
+  const style = status?.bannerStyle ?? initialStyle;
   const dismissed = useDismissedSiteNotices();
   const barRef = useRef<HTMLDivElement>(null);
 
   const items = active && status ? visibleBannerItems(status.banner, dismissed) : [];
-  const showBar = style === "bar" && items.length > 0;
+  const showBar = style === "bar" && items.length > 0 && !menuOpen;
 
   useEffect(() => {
     const bar = barRef.current;
@@ -77,7 +96,7 @@ export default function SiteNoticeBanner({ style }: { style: SiteNoticeStyle }) 
     };
   }, [showBar]);
 
-  if (items.length === 0) return null;
+  if (items.length === 0 || (style === "bar" && !showBar)) return null;
 
   const first = items[0];
   const look = bannerLook(first);

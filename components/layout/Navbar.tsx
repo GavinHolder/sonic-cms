@@ -427,7 +427,7 @@ export default function Navbar() {
         // Sits below the website notice bar while one is showing; 0px (as before) otherwise.
         top: "var(--site-notice-offset, 0px)",
         // Only add the hide/reveal transform + transition when the mode is enabled, so the
-        // default navbar's inline style is byte-for-byte unchanged when hideOverHero is off.
+        // default navbar's inline style gets nothing from this block when hideOverHero is off.
         ...(hideOverHero
           ? {
               transform: navHiddenOverHero ? "translateY(-100%)" : "translateY(0)",
@@ -439,7 +439,7 @@ export default function Navbar() {
         // Color-matched navbar (opt-in). Overrides the bar background to the color
         // currently sampled under the navbar and scopes --theme-text to a contrasting
         // color, which the nav links / tools / mobile hamburger inherit in the opaque
-        // state. Empty object when inactive → default inline style is byte-for-byte unchanged.
+        // state. Empty object when inactive → nothing is added to the default inline style.
         ...(colorMatchActive
           ? ({
               backgroundColor: matchedColor as string,

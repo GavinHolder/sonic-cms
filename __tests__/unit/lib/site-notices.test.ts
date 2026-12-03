@@ -8,7 +8,6 @@ import {
   bannerHeadline,
   bannerLook,
   buildBanner,
-  combinedDismissKey,
   dismissKey,
   isSiteNoticeStyle,
   parseDismissed,
@@ -341,13 +340,6 @@ describe("dismissal", () => {
   it("a key is the notice id plus the time of its latest update", () => {
     expect(dismissKey(a)).toBe("a@2026-12-03T09:00:00.000Z");
     expect(dismissKey({ ...a, updatedAt: NOW })).not.toBe(dismissKey(a));
-  });
-
-  it("the combined key is its members' keys, sorted, whatever order they arrive in", () => {
-    expect(combinedDismissKey([b, a])).toBe(combinedDismissKey([a, b]));
-    expect(combinedDismissKey([a, b])).toBe("a@2026-12-03T09:00:00.000Z|b@2026-12-03T09:30:00.000Z");
-    expect(combinedDismissKey([a, { ...b, updatedAt: NOW }])).not.toBe(combinedDismissKey([a, b]));
-    expect(combinedDismissKey([a])).toBe(dismissKey(a));
   });
 
   it("a dismissed notice stays hidden until a newer update is posted on it", () => {

@@ -50,6 +50,7 @@ describe("sanitiseStatusFeed", () => {
       notices: [],
       generatedAt: NOW,
       banner: [],
+      bannerStyle: "bar",
     });
   });
 
@@ -59,7 +60,7 @@ describe("sanitiseStatusFeed", () => {
     expect(json).not.toContain("19");
     expect(json).not.toContain("40");
     expect(Object.keys(sanitiseStatusFeed(FEED, NOW)).sort()).toEqual(
-      ["activeIncidents", "banner", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"],
+      ["activeIncidents", "banner", "bannerStyle", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"],
     );
   });
 
@@ -126,10 +127,18 @@ describe("parseNetworkStatus (our own proxy response)", () => {
   });
   it("drops anything extra and never trusts a garbage body", () => {
     const out = parseNetworkStatus({ ...sanitiseStatusFeed(FEED, NOW), total: 19, feedUrl: "https://example.com", groups: [{ name: "Core", state: "operational", since: null, down: 3 }] });
-    expect(Object.keys(out).sort()).toEqual(["activeIncidents", "banner", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"]);
+    expect(Object.keys(out).sort()).toEqual(["activeIncidents", "banner", "bannerStyle", "checkedAt", "generatedAt", "groups", "notices", "recentIncidents", "state"]);
     expect(out.groups).toEqual([{ name: "Core", state: "operational", since: null }]);
     expect(parseNetworkStatus("<html>502</html>").state).toBe("unknown");
     expect(parseNetworkStatus({ state: "fine" }).state).toBe("unknown");
+  });
+  it("keeps the website notice style only when it is one of the two known values", () => {
+    const clean = sanitiseStatusFeed(FEED, NOW);
+    expect(parseNetworkStatus({ ...clean, bannerStyle: "popup" }).bannerStyle).toBe("popup");
+    expect(parseNetworkStatus({ ...clean, bannerStyle: "bar" }).bannerStyle).toBe("bar");
+    for (const bad of ["modal", "", 1, null, { style: "popup" }, undefined]) {
+      expect(parseNetworkStatus({ ...clean, bannerStyle: bad }).bannerStyle).toBe("bar");
+    }
   });
 });
 

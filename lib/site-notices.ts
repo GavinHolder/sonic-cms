@@ -274,11 +274,6 @@ export function dismissKey(item: Pick<BannerItem, "id" | "updatedAt">): string {
   return `${item.id}@${item.updatedAt}`;
 }
 
-/** Key of the combined form: its members' keys, sorted, so the order they arrive in does not matter. */
-export function combinedDismissKey(items: readonly Pick<BannerItem, "id" | "updatedAt">[]): string {
-  return items.map(dismissKey).sort().join("|");
-}
-
 /** The notices still to show: those the visitor has not dismissed at their current update. */
 export function visibleBannerItems(items: readonly BannerItem[], dismissed: readonly string[]): BannerItem[] {
   const hidden = new Set(dismissed);
