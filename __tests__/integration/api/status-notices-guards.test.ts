@@ -2,17 +2,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { UserRole } from '@prisma/client'
 import { generateAccessToken } from '@/lib/auth'
-import { NoticeStoreError, type Notice, type NoticeChange } from '@/lib/status-notices'
+import { NoticeStoreError, type Notice } from '@/lib/status-notices'
+import type { NoticeActor, NoticeOp } from '@/lib/status-notices-ops'
 
 // Storage is mocked: the routes must never touch the real data/status-notices.json in a test.
 // The fake keeps the list in memory and applies the same pure change functions the real store does.
-const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, seq: 0, failWith: null as Error | null }))
+const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, seq: 0, actors: [] as unknown[], failWith: null as Error | null }))
 vi.mock('@/lib/status-notices-server', () => ({
   readStatusNotices: vi.fn(async () => store.notices),
-  changeStatusNotices: vi.fn(async (change: (n: Notice[], t: { now: string; newId: () => string }) => NoticeChange) => {
+  // Same contract as the real store: one explicit operation plus who made it.
+  applyNoticeOp: vi.fn(async (op: NoticeOp, actor: NoticeActor) => {
     if (store.failWith) throw store.failWith
-    const result = change(store.notices as Notice[], { now: '2026-12-03T10:00:00.000Z', newId: () => `id-${++store.seq}` })
-    if (result.ok) { store.notices = result.notices; store.writes += 1 }
+    const { runNoticeOp } = await import('@/lib/status-notices-ops')
+    const result = runNoticeOp(store.notices as Notice[], op, { now: '2026-12-03T10:00:00.000Z', newId: () => `id-${++store.seq}` })
+    if (result.ok) { store.notices = result.notices; store.writes += 1; store.actors.push(actor) }
     return result
   }),
 }))
@@ -90,6 +93,7 @@ const WRITES: Array<[string, (role?: UserRole) => Promise<Response>]> = [
 beforeEach(() => {
   store.notices = []
   store.writes = 0
+  store.actors = []
   store.seq = 0
   store.failWith = null
   audit.calls = []
@@ -301,6 +305,8 @@ describe('status notices — audit line on every successful write', () => {
     expect(entry).toMatchObject({ action, resource: 'status-notice', details: { role: UserRole.EDITOR } })
     expect(typeof entry.resourceId).toBe('string')
     expect(Object.keys(entry.details as object)).toEqual(['role'])
+    // The same signed-in user is handed to the store, to be kept with the row.
+    expect(store.actors.at(-1)).toEqual({ ref: 'user:user-1', name: 'testuser' })
     const logged = JSON.stringify(entry)
     for (const text of ['investigating', 'Fibre is down', 'Update.', 'Fixed text', 'resolved. Services']) expect(logged).not.toContain(text)
     // The acting user is never part of the answer.
@@ -322,7 +328,7 @@ describe('status notices — store problems and limits', () => {
     store.failWith = new NoticeStoreError()
     const res = await call(UserRole.EDITOR)
     expect(res.status).toBe(500)
-    expect((await res.json()).error).toEqual({ code: 'STORE_UNREADABLE', message: 'The updates file could not be read. Nothing was changed.' })
+    expect((await res.json()).error).toEqual({ code: 'STORE_UNREADABLE', message: 'The updates could not be saved just now. Nothing was changed.' })
     expect(store.writes).toBe(0)
     expect(audit.calls).toEqual([])
   })

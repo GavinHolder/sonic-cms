@@ -8,7 +8,8 @@
  *
  * INVARIANTS:
  * 1. Every stored string is control-character free and within its length cap.
- * 2. At most MAX_NOTICES notices are kept (newest first) and at most
+ * 2. At most MAX_NOTICES notices are listed (newest first; older resolved ones
+ *    stay in the database, they are only left out of the list) and at most
  *    MAX_ENTRIES_PER_NOTICE entries per notice, plus the one closing entry.
  * 3. `kind` always matches `category` (outage: full/partial, maintenance:
  *    planned/emergency, info: none). `level` is never stored: it is derived.
@@ -439,9 +440,9 @@ function replaceNotice(notices: Notice[], next: Notice): Notice[] {
 
 const NOT_FOUND: NoticeChange = { ok: false, code: "NOT_FOUND", message: "That update no longer exists." };
 
-/** Thrown by the file store when the stored list cannot be read safely; nothing is written. */
+/** Thrown by the store (lib/status-notices-server.ts) when a change cannot be saved safely; nothing is written. */
 export class NoticeStoreError extends Error {
-  constructor(message = "The updates file could not be read. Nothing was changed.") {
+  constructor(message = "The updates could not be saved just now. Nothing was changed.") {
     super(message);
     this.name = "NoticeStoreError";
   }

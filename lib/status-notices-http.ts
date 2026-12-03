@@ -11,6 +11,7 @@ import { auditLog } from "@/lib/audit-log";
 import type { JWTPayload } from "@/lib/auth";
 import { readCappedText } from "@/lib/capped-body";
 import { NoticeStoreError, type NoticeChange } from "@/lib/status-notices";
+import type { NoticeActor } from "@/lib/status-notices-ops";
 
 /** Request bodies are small text forms; anything larger is refused before it is read. */
 export const MAX_BODY_BYTES = 16 * 1024;
@@ -46,6 +47,11 @@ export async function readValidBody<S extends z.ZodType>(
   return { ok: true, data: parsed.data };
 }
 
+/** The signed-in user as the store records them. Only ever built from the verified token. */
+export function noticeActorOf(user: JWTPayload): NoticeActor {
+  return { ref: `user:${user.userId}`, name: user.username };
+}
+
 export type NoticeAuditAction = "create" | "add_entry" | "edit_entry" | "edit_times" | "close" | "reopen" | "delete";
 
 /**
@@ -74,7 +80,7 @@ export async function noticeChangeResponse(
   return NextResponse.json({ success: true, data: result.notice }, { status: successStatus });
 }
 
-/** Catch-all for the routes: a store that cannot be read safely is a plain 500; the rest as usual. */
+/** Catch-all for the routes: a store that cannot save safely is a plain 500; the rest as usual. */
 export function noticeErrorResponse(error: unknown): NextResponse {
   if (error instanceof NoticeStoreError) return errorResponse("STORE_UNREADABLE", error.message, 500);
   return handleApiError(error);

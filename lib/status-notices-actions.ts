@@ -4,16 +4,19 @@
  * Every writer calls these: the admin API routes under /api/status-notices and
  * the Telegram status bot (lib/telegram). Input is validated with the schemas in
  * lib/status-notices-schemas.ts before it gets here; the change itself is one of
- * the pure functions in lib/status-notices.ts, saved through the file store
- * (which also drops its read cache, so the public page and the navbar pick the
+ * the pure functions in lib/status-notices.ts, saved through the database store
+ * (which also updates its read cache, so the public page and the navbar pick the
  * change up on their next request).
+ *
+ * Every function takes the `actor`: who is making the change ("user:<id>" for a
+ * signed-in admin, "telegram:<chatId>" for the bot), stored with the row.
  *
  * Server only.
  */
 
-import { addNoticeEntry, closeNotice, createNotice, reopenNotice, setNoticeSchedule, type CreateNoticeInput, type NoticeChange } from "@/lib/status-notices";
+import type { CreateNoticeInput, NoticeChange } from "@/lib/status-notices";
 import { bodyHasPlaceIds, createNoticeSchema, type NoticePatch } from "@/lib/status-notices-schemas";
-import { changeStatusNotices } from "@/lib/status-notices-server";
+import { applyNoticeOp, type NoticeActor } from "@/lib/status-notices-server";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
 import { listCoverageAreaOptions } from "@/lib/coverage-areas";
 import { withinCoverageTimeout } from "@/lib/coverage-timeout";
@@ -42,20 +45,28 @@ export async function currentCreateNoticeSchema() {
 }
 
 /** Post a new notice. `input` has passed currentCreateNoticeSchema(). The time and ids are the server's. */
-export function createStatusNotice(input: CreateNoticeInput): Promise<NoticeChange> {
-  return changeStatusNotices((notices, { now, newId }) => createNotice(notices, input, now, newId));
+export function createStatusNotice(input: CreateNoticeInput, actor: NoticeActor): Promise<NoticeChange> {
+  return applyNoticeOp({ kind: "create", input }, actor);
 }
 
 /** Add a follow-up entry. `text` has passed entryTextSchema. Timestamped by the server when it is saved. */
-export function addStatusNoticeEntry(noticeId: string, text: string): Promise<NoticeChange> {
-  return changeStatusNotices((notices, { now, newId }) => addNoticeEntry(notices, noticeId, text, now, newId));
+export function addStatusNoticeEntry(noticeId: string, text: string, actor: NoticeActor): Promise<NoticeChange> {
+  return applyNoticeOp({ kind: "add_entry", noticeId, text }, actor);
+}
+
+/** Correct the text of one entry. `text` has passed entryTextSchema. The prior text is kept as a record. */
+export function editStatusNoticeEntry(noticeId: string, entryId: string, text: string, actor: NoticeActor): Promise<NoticeChange> {
+  return applyNoticeOp({ kind: "edit_entry", noticeId, entryId, text }, actor);
 }
 
 /** Close, reopen, or change the times of one notice. `patch` has passed noticePatchSchema. */
-export function patchStatusNotice(noticeId: string, patch: NoticePatch): Promise<NoticeChange> {
-  return changeStatusNotices((notices, { now, newId }) => {
-    if (patch.action === "close") return closeNotice(notices, noticeId, patch.message, now, newId);
-    if (patch.action === "reopen") return reopenNotice(notices, noticeId);
-    return setNoticeSchedule(notices, noticeId, patch.scheduledStart, patch.scheduledEnd);
-  });
+export function patchStatusNotice(noticeId: string, patch: NoticePatch, actor: NoticeActor): Promise<NoticeChange> {
+  if (patch.action === "close") return applyNoticeOp({ kind: "close", noticeId, message: patch.message }, actor);
+  if (patch.action === "reopen") return applyNoticeOp({ kind: "reopen", noticeId }, actor);
+  return applyNoticeOp({ kind: "schedule", noticeId, start: patch.scheduledStart, end: patch.scheduledEnd }, actor);
+}
+
+/** Remove a notice from the admin list and the public page. The row is kept (soft delete). */
+export function deleteStatusNotice(noticeId: string, actor: NoticeActor): Promise<NoticeChange> {
+  return applyNoticeOp({ kind: "delete", noticeId }, actor);
 }

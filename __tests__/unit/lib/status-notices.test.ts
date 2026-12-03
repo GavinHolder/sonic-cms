@@ -612,7 +612,7 @@ describe("parseStoredNoticesStrict (write path)", () => {
   });
 
   it("NoticeStoreError carries the plain message", () => {
-    expect(new NoticeStoreError().message).toBe("The updates file could not be read. Nothing was changed.");
+    expect(new NoticeStoreError().message).toBe("The updates could not be saved just now. Nothing was changed.");
   });
 
   it("cleans stored text and ignores a window on non-maintenance notices", () => {

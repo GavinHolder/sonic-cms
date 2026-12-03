@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
 import { addStatusNoticeEntry } from "@/lib/status-notices-actions";
 import { entryTextSchema } from "@/lib/status-notices-schemas";
-import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
+import { noticeActorOf, noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const body = await readValidBody(request, entryTextSchema);
     if (!body.ok) return body.response;
 
-    const result = await addStatusNoticeEntry(id, body.data.text);
+    const result = await addStatusNoticeEntry(id, body.data.text, noticeActorOf(user));
     return noticeChangeResponse(request, user, "add_entry", result, 201);
   } catch (error) {
     return noticeErrorResponse(error);

@@ -12,7 +12,7 @@ vi.mock('@/lib/navbar-config-server', () => ({
 const store = vi.hoisted(() => ({ notices: [] as unknown[] }))
 vi.mock('@/lib/status-notices-server', () => ({
   readStatusNotices: vi.fn(async () => store.notices),
-  changeStatusNotices: vi.fn(),
+  applyNoticeOp: vi.fn(),
 }))
 
 // The status endpoint must never read the coverage map: any database call fails the test.

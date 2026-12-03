@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
-import type { Notice, NoticeChange } from '@/lib/status-notices'
+import type { Notice } from '@/lib/status-notices'
+import type { NoticeActor, NoticeOp } from '@/lib/status-notices-ops'
 
 // ── Fakes: no database, no notices file, no Telegram ─────────────────────────
 const db = vi.hoisted(() => ({ rows: new Map<string, string>() }))
@@ -36,12 +37,14 @@ vi.mock('@/lib/telegram/client', async (importOriginal) => ({
 }))
 
 const SERVER_NOW = '2026-12-03T10:00:00.000Z'
-const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, reads: 0, seq: 0 }))
+const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, reads: 0, seq: 0, actors: [] as unknown[] }))
 vi.mock('@/lib/status-notices-server', () => ({
   readStatusNotices: vi.fn(async () => { store.reads += 1; return store.notices }),
-  changeStatusNotices: vi.fn(async (change: (n: Notice[], t: { now: string; newId: () => string }) => NoticeChange) => {
-    const result = change(store.notices as Notice[], { now: '2026-12-03T10:00:00.000Z', newId: () => `id-${++store.seq}` })
-    if (result.ok) { store.notices = result.notices; store.writes += 1 }
+  // Same contract as the real store: one explicit operation plus who made it.
+  applyNoticeOp: vi.fn(async (op: NoticeOp, actor: NoticeActor) => {
+    const { runNoticeOp } = await import('@/lib/status-notices-ops')
+    const result = runNoticeOp(store.notices as Notice[], op, { now: '2026-12-03T10:00:00.000Z', newId: () => `id-${++store.seq}` })
+    if (result.ok) { store.notices = result.notices; store.writes += 1; store.actors.push(actor) }
     return result
   }),
 }))
@@ -135,6 +138,7 @@ beforeEach(() => {
   telegram.answered = []
   store.notices = []
   store.writes = 0
+  store.actors = []
   store.reads = 0
   audit.calls = []
   coverage.fibre = []
@@ -348,6 +352,8 @@ describe('webhook: linked chats', () => {
       entry: { action: 'add_entry', resource: 'status-notice', resourceId: 'n1', details: { via: 'telegram', actor: `telegram:${LINKED}`, chatId: LINKED, name: `Test Person ${LINKED}` } },
     })
     expect(JSON.stringify(audit.calls)).not.toContain('Technicians')
+    // The linked chat is handed to the store, to be kept with the row.
+    expect(store.actors).toEqual([{ ref: `telegram:${LINKED}`, name: `Test Person ${LINKED}` }])
     // Every message went out with the stored token and as plain text arguments only.
     expect(telegram.sent.every((m) => m.token === TOKEN && m.chatId === LINKED)).toBe(true)
   })
@@ -379,6 +385,7 @@ describe('webhook: linked chats', () => {
     expect(notice).toMatchObject({ status: 'resolved', resolvedAt: SERVER_NOW })
     expect(notice.entries[1].text).toBe('This issue has been resolved. Services are back to normal.')
     expect(audit.calls.map((c) => c.entry.action)).toEqual(['close'])
+    expect(store.actors.at(-1)).toEqual({ ref: `telegram:${LINKED}`, name: `Test Person ${LINKED}` })
   })
 
   it('posts a new issue through the same validation as the admin API', async () => {
@@ -400,6 +407,7 @@ describe('webhook: linked chats', () => {
     })
     expect((store.notices as Notice[])[0].entries[0].text).toBe('Upgrading the tower.') // cleaned by the shared schema
     expect(audit.calls.map((c) => c.entry.action)).toEqual(['create'])
+    expect(store.actors).toEqual([{ ref: `telegram:${LINKED}`, name: `Test Person ${LINKED}` }])
     expect(lastSent().text).toMatch(/^Posted at 3 Dec 2026, 12:00\. It is now on the network status page\./)
   })
 
@@ -422,8 +430,8 @@ describe('webhook: linked chats', () => {
     await say('/status')
     await press('Full outage')
     await press('Add update')
-    const { changeStatusNotices } = await import('@/lib/status-notices-server')
-    vi.mocked(changeStatusNotices).mockRejectedValueOnce(new Error('disk full'))
+    const { applyNoticeOp } = await import('@/lib/status-notices-server')
+    vi.mocked(applyNoticeOp).mockRejectedValueOnce(new Error('disk full'))
     const res = await say('This will fail.')
     expect(res.status).toBe(200)
     expect(lastSent().text).toMatch(/^Not saved\. The updates could not be saved just now\./)

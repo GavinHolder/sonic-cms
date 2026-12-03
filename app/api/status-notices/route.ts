@@ -2,7 +2,7 @@
  * GET  /api/status-notices — list every staff-written status notice (EDITOR and above)
  * POST /api/status-notices — post a new notice (EDITOR and above)
  *
- * Notices are stored in /data/status-notices.json (lib/status-notices-server.ts).
+ * Notices are stored in the database (lib/status-notices-server.ts).
  * Visitors never use these routes: they receive the visitor-safe copy through
  * GET /api/public/network-status.
  */
@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
 import { createStatusNotice, currentCreateNoticeSchema } from "@/lib/status-notices-actions";
 import { readStatusNotices } from "@/lib/status-notices-server";
-import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
+import { noticeActorOf, noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
     const body = await readValidBody(request, await currentCreateNoticeSchema());
     if (!body.ok) return body.response;
 
-    const result = await createStatusNotice(body.data);
+    const result = await createStatusNotice(body.data, noticeActorOf(user));
     return noticeChangeResponse(request, user, "create", result, 201);
   } catch (error) {
     return noticeErrorResponse(error);

@@ -1,163 +1,248 @@
 /**
- * Status notices — server-side file store.
+ * Status notices — server-side store (PostgreSQL).
  *
- * The one place that reads and writes /data/status-notices.json (same directory
- * and pattern as the navbar config, which is a persisted volume in production).
- * Server only (uses fs). The model and rules live in lib/status-notices.ts.
+ * The one place that reads and writes the status_notices / status_notice_entries
+ * tables. Server only. The model and rules live in lib/status-notices.ts; the
+ * row mapping in lib/status-notices-rows.ts; the one-off import of the old file
+ * in lib/status-notices-import.ts.
  *
  * ASSUMPTIONS:
- * 1. /data is writable by the server process and is on one filesystem, so a
- *    rename inside it is atomic.
- * 2. One server process writes the file (single app container). Writes inside
- *    that process are queued so two requests cannot interleave a read-change-write.
+ * 1. Writes are rare (staff and the Telegram bot), so one global lock per write
+ *    costs nothing. It also makes the store safe for more than one server process.
+ * 2. Every writer in this process goes through applyNoticeOp, so the in-memory
+ *    copies it patches after a commit stay true between database reads.
  *
- * TWO READERS, ON PURPOSE:
- * - Public reads (readStatusNotices) are LENIENT: a missing, unreadable or damaged
- *   file gives an empty list (or the notices that still read cleanly), so the
- *   status page keeps working. The parsed list is cached on the file's mtime + size.
- * - The write path (changeStatusNotices) is STRICT: only a missing file counts as
- *   empty. Any other read error, a zero-length file, invalid JSON, a top level that
- *   is not a list, or any notice or entry that does not read cleanly throws
- *   NoticeStoreError and NOTHING is written. Saving a list that was read leniently
- *   would make the loss permanent.
+ * INVARIANTS:
+ * 1. Nothing is ever hard-deleted. Delete sets deletedAt/deletedBy; a replaced
+ *    closing message is kept with supersededAt; an edited entry keeps its prior
+ *    texts in `revisions`.
+ * 2. A write stores ONLY the notice the operation names, by the operation's kind.
+ *    The list a pure function returns is never compared or saved, so the 200 cap
+ *    (capNotices) can hide an old notice from the list but never removes its row.
+ * 3. Every write runs in one transaction whose first statement takes
+ *    pg_advisory_xact_lock(NOTICE_STORE_LOCK): changes happen one at a time.
+ * 4. A soft-deleted notice does not exist for readers or writers (NOT_FOUND).
+ * 5. Display order is `ord` descending (newest first), never a timestamp.
+ *
+ * READS (readStatusNotices) never throw:
+ * - Before the import marker exists → the legacy file, read-only (cutover window).
+ * - Otherwise every open notice plus the newest 200 resolved ones, through the
+ *   same lenient reader the file store used; cached for 15 s; one query at a time.
  *
  * FAILURE MODES:
- * - Damaged file on write → copied (best effort, once per damaged version) to
- *   data/status-notices.corrupt-<timestamp>.json, then NoticeStoreError → the
- *   route answers 500 and the file is untouched.
- * - The new list would serialise to more than 1 MB → the change is refused
- *   (LIMIT) and nothing is written.
- * - Write fails (disk full, permissions) → the temp file is removed, the old file
- *   is left intact (rename never happened) and the error is thrown (500).
- * - Process stops mid-write → only the temp file is partial; the real file is whole.
+ * - Database down, hung (2 s limit) or tables missing on a read → the last good
+ *   copy is served, with no time limit: no write can succeed meanwhile, so it is
+ *   still the truth. An empty list only when this process never read the database.
+ * - Database fails after a write → the last good copy already holds that write
+ *   (it is patched on commit), so a resolved outage is not shown as open.
+ * - Any failure inside a write → the transaction rolls back and NoticeStoreError
+ *   is thrown (the routes answer 500); nothing is half-saved.
+ * - The legacy import has not finished → writes throw NoticeStoreError.
  */
 
-import { readFile, writeFile, rename, mkdir, unlink, stat, copyFile } from "fs/promises";
 import { randomUUID } from "crypto";
-import path from "path";
-import {
-  NoticeStoreError,
-  parseStoredNotices,
-  parseStoredNoticesStrict,
-  type Notice,
-  type NoticeChange,
-} from "@/lib/status-notices";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { MAX_NOTICES, NoticeStoreError, capNotices, type Notice, type NoticeChange } from "@/lib/status-notices";
+import { runNoticeOp, type NoticeActor, type NoticeOp } from "@/lib/status-notices-ops";
+import { entryRowData, noticeFromRowStrict, noticeRowData, noticesFromRows } from "@/lib/status-notices-rows";
+import { ensureLegacyImport } from "@/lib/status-notices-import";
+import { readLegacyFileLenient } from "@/lib/status-notices-legacy";
+import { NOTICE_STORE_LOCK, noticeState, settleWithin } from "@/lib/status-notices-state";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const NOTICES_FILE = path.join(DATA_DIR, "status-notices.json");
-export const MAX_STORE_BYTES = 1024 * 1024;
+export type { NoticeActor, NoticeOp } from "@/lib/status-notices-ops";
 
-function isMissing(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
+export const READ_CACHE_MS = 15_000;
+export const READ_TIMEOUT_MS = 2_000;
+const LOG_EVERY_MS = 60_000;
+const LIVE = { deletedAt: null } as const;
+const TIMED_OUT = Symbol("timed out");
+
+// ── Reads ───────────────────────────────────────────────────────────────────
+
+/** Every open notice plus the newest MAX_NOTICES resolved ones, newest first. */
+async function queryNotices(): Promise<Notice[]> {
+  const [open, resolved] = await Promise.all([
+    prisma.statusNotice.findMany({ where: { ...LIVE, status: { not: "resolved" } }, include: { entries: true }, orderBy: { ord: "desc" } }),
+    prisma.statusNotice.findMany({ where: { ...LIVE, status: "resolved" }, include: { entries: true }, orderBy: { ord: "desc" }, take: MAX_NOTICES }),
+  ]);
+  // Two queries are two snapshots: a notice closed in between could be in both.
+  const byId = new Map([...open, ...resolved].map((row) => [row.id, row]));
+  const rows = [...byId.values()].sort((a, b) => (a.ord < b.ord ? 1 : a.ord > b.ord ? -1 : 0));
+  return noticesFromRows(rows);
 }
 
-// ── Lenient reader (public reads) ───────────────────────────────────────────
+/** One database read shared by everyone who asks while it runs. Its result is kept unless a write landed meanwhile. */
+function sharedQuery(): Promise<Notice[]> {
+  const state = noticeState();
+  if (state.inFlight) return state.inFlight;
+  const writesAtStart = state.writes;
+  const query = queryNotices()
+    .then((notices) => {
+      if (state.writes === writesAtStart) {
+        state.cache = { at: Date.now(), notices };
+        state.lastGood = notices;
+      }
+      return notices;
+    })
+    .finally(() => {
+      if (state.inFlight === query) state.inFlight = null;
+    });
+  state.inFlight = query;
+  return query;
+}
 
-let cache: { key: string; notices: Notice[] } | null = null;
+function logReadFailure(reason: unknown): void {
+  const state = noticeState();
+  if (Date.now() - state.lastLogAt < LOG_EVERY_MS) return;
+  state.lastLogAt = Date.now();
+  console.error("[status-notices] Notices could not be read from the database; showing the last good copy:", reason);
+}
 
-/** Every notice that can be read. Never throws; see "two readers" above. */
+/** Every notice staff and visitors may be shown. Never throws; see READS and FAILURE MODES above. */
 export async function readStatusNotices(): Promise<Notice[]> {
-  try {
-    const info = await stat(NOTICES_FILE);
-    const key = `${info.mtimeMs}:${info.size}`;
-    if (cache?.key === key) return cache.notices;
-    let notices: Notice[] = [];
-    try {
-      notices = parseStoredNotices(JSON.parse(await readFile(NOTICES_FILE, "utf-8")));
-    } catch (error) {
-      // Remembered too, so a damaged file is not re-read and re-logged on every request.
-      console.error("[status-notices] Notices file is damaged, showing none:", error);
-    }
-    cache = { key, notices };
-    return notices;
-  } catch (error) {
-    if (!isMissing(error)) console.error("[status-notices] Failed to read notices, showing none:", error);
-    return [];
+  const state = noticeState();
+  if (!state.markerSeen) {
+    // Normally settled at boot. Otherwise give the import a moment, then show the file rather than nothing.
+    await settleWithin(ensureLegacyImport(), READ_TIMEOUT_MS, null);
+    if (!state.markerSeen) return readLegacyFileLenient();
   }
+  if (state.cache && Date.now() - state.cache.at < READ_CACHE_MS) return state.cache.notices;
+
+  let failure: unknown = TIMED_OUT;
+  const query = sharedQuery().catch((error: unknown) => {
+    failure = error;
+    return TIMED_OUT;
+  });
+  const result = await settleWithin(query, READ_TIMEOUT_MS, TIMED_OUT);
+  if (result !== TIMED_OUT) return result as Notice[];
+  logReadFailure(failure === TIMED_OUT ? "no answer within 2 seconds" : failure);
+  return state.lastGood ?? [];
 }
 
-// ── Strict reader (write path only) ─────────────────────────────────────────
+// ── Writes ──────────────────────────────────────────────────────────────────
 
-let lastCorruptCopy: string | null = null;
+type Tx = Prisma.TransactionClient;
+type StoredNotice = Prisma.StatusNoticeGetPayload<{ include: { entries: true } }>;
 
-/** Keep a copy of a damaged file before refusing to write. Best effort, once per damaged version. */
-async function keepCorruptCopy(): Promise<void> {
-  try {
-    const info = await stat(NOTICES_FILE);
-    const key = `${info.mtimeMs}:${info.size}`;
-    if (lastCorruptCopy === key) return;
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    await copyFile(NOTICES_FILE, path.join(DATA_DIR, `status-notices.corrupt-${stamp}.json`));
-    lastCorruptCopy = key;
-  } catch (error) {
-    console.error("[status-notices] Could not copy the damaged notices file:", error);
-  }
+const LIMIT: NoticeChange = { ok: false, code: "LIMIT", message: "Too many open updates. Resolve some first." };
+
+function opNoticeId(op: NoticeOp): string | null {
+  return op.kind === "create" ? null : op.noticeId;
 }
-
-async function readStatusNoticesStrict(): Promise<Notice[]> {
-  let text: string;
-  try {
-    text = await readFile(NOTICES_FILE, "utf-8");
-  } catch (error) {
-    if (isMissing(error)) return [];
-    console.error("[status-notices] Notices file could not be read; refusing to write:", error);
-    throw new NoticeStoreError();
-  }
-
-  let notices: Notice[] | null = null;
-  try {
-    // A zero-length file is damage (for example a truncated write), not "no notices".
-    notices = text.trim() === "" ? null : parseStoredNoticesStrict(JSON.parse(text));
-  } catch {
-    notices = null;
-  }
-  if (notices === null) {
-    console.error("[status-notices] Notices file is damaged; refusing to write.");
-    await keepCorruptCopy();
-    throw new NoticeStoreError();
-  }
-  return notices;
-}
-
-async function writeStatusNotices(serialised: string): Promise<void> {
-  await mkdir(DATA_DIR, { recursive: true });
-  const tempFile = `${NOTICES_FILE}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tempFile, serialised, "utf-8");
-    await rename(tempFile, NOTICES_FILE);
-  } catch (error) {
-    await unlink(tempFile).catch(() => undefined);
-    throw error;
-  } finally {
-    cache = null;
-  }
-}
-
-let queue: Promise<unknown> = Promise.resolve();
-
-export interface NoticeTools { now: string; newId: () => string }
 
 /**
- * Read the list strictly, apply one change from lib/status-notices.ts, and save it.
- * Changes run one at a time. Nothing is written when the change is refused, when
- * the stored list cannot be read safely (throws NoticeStoreError), or when the
- * result would be larger than 1 MB.
+ * Store one accepted change. `after` is the notice the pure function returned;
+ * `before` is the stored row it was worked out from (null only for create).
+ *
+ * ASSUMPTIONS: called inside the write transaction, after the lock; `after` came
+ * from runNoticeOp on exactly `before`. FAILURE MODES: any database error is
+ * thrown to the caller, which rolls the transaction back.
  */
-export function changeStatusNotices(
-  change: (notices: Notice[], tools: NoticeTools) => NoticeChange,
-): Promise<NoticeChange> {
-  const run = async (): Promise<NoticeChange> => {
-    const current = await readStatusNoticesStrict();
-    const result = change(current, { now: new Date().toISOString(), newId: () => randomUUID() });
-    if (!result.ok) return result;
-    const serialised = JSON.stringify(result.notices, null, 2);
-    if (Buffer.byteLength(serialised, "utf-8") > MAX_STORE_BYTES) {
-      return { ok: false, code: "LIMIT", message: "The updates store is full. Delete some resolved updates." };
+async function persistNoticeOp(tx: Tx, op: NoticeOp, before: StoredNotice | null, after: Notice, actor: NoticeActor, now: Date): Promise<void> {
+  if (op.kind === "create") {
+    await tx.statusNotice.create({ data: noticeRowData(after, actor) });
+    await tx.statusNoticeEntry.create({ data: entryRowData(after.id, after.entries[0], 0, actor) });
+    return;
+  }
+  if (before === null) throw new NoticeStoreError();
+  const where = { id: before.id };
+  // Superseded rows keep their seq, so the next one is above every row ever stored.
+  const nextSeq = before.entries.reduce((max, entry) => Math.max(max, entry.seq), -1) + 1;
+  const newest = after.entries[after.entries.length - 1];
+
+  switch (op.kind) {
+    case "add_entry":
+      await tx.statusNoticeEntry.create({ data: entryRowData(before.id, newest, nextSeq, actor) });
+      return;
+    case "edit_entry": {
+      const stored = before.entries.find((entry) => entry.id === op.entryId && entry.supersededAt === null);
+      const edited = after.entries.find((entry) => entry.id === op.entryId);
+      if (!stored || !edited) throw new NoticeStoreError();
+      if (stored.text === edited.text) return;
+      const prior = Array.isArray(stored.revisions) ? stored.revisions : [];
+      const revision = { text: stored.text, at: now.toISOString(), authorRef: actor?.ref ?? null, authorName: actor?.name ?? null };
+      await tx.statusNoticeEntry.update({
+        where: { noticeId_id: { noticeId: before.id, id: op.entryId } },
+        data: { text: edited.text, revisions: [...prior, revision] as Prisma.InputJsonValue },
+      });
+      return;
     }
-    await writeStatusNotices(serialised);
-    return result;
+    case "close":
+      await tx.statusNotice.update({ where, data: { status: after.status, resolvedAt: new Date(after.resolvedAt ?? now) } });
+      // The closing message of an earlier close is replaced for readers, and kept as a record.
+      await tx.statusNoticeEntry.updateMany({ where: { noticeId: before.id, closing: true, supersededAt: null }, data: { supersededAt: now } });
+      await tx.statusNoticeEntry.create({ data: entryRowData(before.id, newest, nextSeq, actor) });
+      return;
+    case "reopen":
+      await tx.statusNotice.update({ where, data: { status: after.status, resolvedAt: null } });
+      return;
+    case "schedule":
+      await tx.statusNotice.update({
+        where,
+        data: {
+          scheduledStart: after.scheduledStart === null ? null : new Date(after.scheduledStart),
+          scheduledEnd: after.scheduledEnd === null ? null : new Date(after.scheduledEnd),
+        },
+      });
+      return;
+    case "delete":
+      await tx.statusNotice.update({ where, data: { deletedAt: now, deletedBy: actor?.ref ?? null } });
+      return;
+  }
+}
+
+/** Bring the in-memory copies in line with a committed change (see FAILURE MODES: database fails after a write). */
+function rememberChange(op: NoticeOp, notice: Notice): void {
+  const state = noticeState();
+  state.writes += 1;
+  state.inFlight = null;
+  const apply = (list: Notice[]): Notice[] | null => {
+    if (op.kind === "create") {
+      const next = [notice, ...list];
+      return capNotices(next) ?? next;
+    }
+    // A notice outside the list that is shown (an old resolved one): only the database knows where it goes.
+    if (!list.some((n) => n.id === notice.id)) return null;
+    return op.kind === "delete" ? list.filter((n) => n.id !== notice.id) : list.map((n) => (n.id === notice.id ? notice : n));
   };
-  const next = queue.then(run, run);
-  queue = next.catch(() => undefined);
-  return next;
+  if (state.cache) {
+    const next = apply(state.cache.notices);
+    state.cache = next ? { at: state.cache.at, notices: next } : null;
+  }
+  if (state.lastGood) state.lastGood = apply(state.lastGood) ?? state.lastGood;
+}
+
+/**
+ * Apply one change and save it. The rules are the unchanged pure functions in
+ * lib/status-notices.ts, run on the one stored notice the change names (or on
+ * nothing, for create). Changes run one at a time, across every server process.
+ * A refused change (`ok: false`) writes nothing. Throws NoticeStoreError when
+ * the store cannot be used; nothing is written then either.
+ *
+ * ASSUMPTIONS: `op` has passed the schemas in lib/status-notices-schemas.ts;
+ * `actor` is who is signed in (or the linked Telegram chat), never request data.
+ */
+export async function applyNoticeOp(op: NoticeOp, actor: NoticeActor): Promise<NoticeChange> {
+  await ensureLegacyImport();
+  const now = new Date();
+  let result: NoticeChange;
+  try {
+    result = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${NOTICE_STORE_LOCK}::bigint)`;
+      const id = opNoticeId(op);
+      const before = id === null ? null : await tx.statusNotice.findFirst({ where: { id, ...LIVE }, include: { entries: true } });
+      if (op.kind === "create" && (await tx.statusNotice.count({ where: { ...LIVE, status: { not: "resolved" } } })) >= MAX_NOTICES) {
+        return LIMIT;
+      }
+      const change = runNoticeOp(before ? [noticeFromRowStrict(before)] : [], op, { now: now.toISOString(), newId: () => randomUUID() });
+      if (change.ok) await persistNoticeOp(tx, op, before, change.notice, actor, now);
+      return change;
+    }, { maxWait: 2000, timeout: 5000 });
+  } catch (error) {
+    console.error("[status-notices] A notice change could not be saved:", error);
+    throw new NoticeStoreError();
+  }
+  if (result.ok) rememberChange(op, result.notice);
+  return result;
 }

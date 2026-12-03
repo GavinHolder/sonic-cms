@@ -2,15 +2,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { UserRole } from '@prisma/client'
 import { generateAccessToken } from '@/lib/auth'
-import type { Notice, NoticeChange } from '@/lib/status-notices'
+import type { Notice } from '@/lib/status-notices'
+import type { NoticeActor, NoticeOp } from '@/lib/status-notices-ops'
 
 // Storage is mocked: the routes must never touch the real data/status-notices.json in a test.
-const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, seq: 0 }))
+const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, seq: 0, actors: [] as unknown[] }))
 vi.mock('@/lib/status-notices-server', () => ({
   readStatusNotices: vi.fn(async () => store.notices),
-  changeStatusNotices: vi.fn(async (change: (n: Notice[], t: { now: string; newId: () => string }) => NoticeChange) => {
-    const result = change(store.notices as Notice[], { now: '2026-12-03T10:00:00.000Z', newId: () => `id-${++store.seq}` })
-    if (result.ok) { store.notices = result.notices; store.writes += 1 }
+  // Same contract as the real store: one explicit operation plus who made it.
+  applyNoticeOp: vi.fn(async (op: NoticeOp, actor: NoticeActor) => {
+    const { runNoticeOp } = await import('@/lib/status-notices-ops')
+    const result = runNoticeOp(store.notices as Notice[], op, { now: '2026-12-03T10:00:00.000Z', newId: () => `id-${++store.seq}` })
+    if (result.ok) { store.notices = result.notices; store.writes += 1; store.actors.push(actor) }
     return result
   }),
 }))
@@ -63,6 +66,7 @@ const post = (body: unknown) => createPOST(req('POST', BASE, body, UserRole.EDIT
 beforeEach(() => {
   store.notices = []
   store.writes = 0
+  store.actors = []
   store.seq = 0
   coverage.fail = false
   coverage.hang = false

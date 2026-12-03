@@ -1,16 +1,15 @@
 /**
  * PATCH  /api/status-notices/[id] — close a notice with a closing message, reopen it,
  *                                   or change an open maintenance notice's times (EDITOR and above)
- * DELETE /api/status-notices/[id] — delete a notice (EDITOR and above)
+ * DELETE /api/status-notices/[id] — delete a notice (EDITOR and above). The row is kept
+ *                                   in the database (soft delete); it is gone from every list.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
-import { deleteNotice } from "@/lib/status-notices";
-import { noticePatchAuditAction, patchStatusNotice } from "@/lib/status-notices-actions";
+import { deleteStatusNotice, noticePatchAuditAction, patchStatusNotice } from "@/lib/status-notices-actions";
 import { noticePatchSchema } from "@/lib/status-notices-schemas";
-import { changeStatusNotices } from "@/lib/status-notices-server";
-import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
+import { noticeActorOf, noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +25,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     if (!body.ok) return body.response;
     const patch = body.data;
 
-    const result = await patchStatusNotice(id, patch);
+    const result = await patchStatusNotice(id, patch, noticeActorOf(user));
     return noticeChangeResponse(request, user, noticePatchAuditAction(patch), result);
   } catch (error) {
     return noticeErrorResponse(error);
@@ -39,7 +38,7 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
     if (user instanceof NextResponse) return user;
 
     const { id } = await params;
-    const result = await changeStatusNotices((notices) => deleteNotice(notices, id));
+    const result = await deleteStatusNotice(id, noticeActorOf(user));
     return noticeChangeResponse(request, user, "delete", result);
   } catch (error) {
     return noticeErrorResponse(error);

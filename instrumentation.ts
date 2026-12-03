@@ -150,6 +150,16 @@ export async function register() {
   setTimeout(tick, 5_000);
   setInterval(tick, 60_000);
 
+  // Status notices: import the legacy file into the database (idempotent, add-only).
+  // Waited for at most 10s so a slow or missing database never holds up the boot;
+  // until it has run, the public status page keeps reading the file.
+  try {
+    const { bootLegacyImport } = await import("@/lib/status-notices-import");
+    await bootLegacyImport();
+  } catch (e) {
+    console.error("[StatusNotices] Legacy import could not be started:", e);
+  }
+
   // Seed plugin registry (idempotent — safe on every startup)
   try {
     const { seedBuiltinPlugins } = await import("@/lib/plugins/registry");

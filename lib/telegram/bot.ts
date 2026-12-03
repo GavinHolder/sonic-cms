@@ -207,6 +207,8 @@ function firstIssue(error: { issues: Array<{ message: string }> }, fallback: str
 }
 
 function conversationDeps(bot: ConnectedBot, update: ParsedUpdate, request: Request): ConversationDeps {
+  // Stored with each row the bot writes: the linked chat, as in the audit line below.
+  const actor = { ref: `telegram:${update.chatId}`, name: update.name };
   const saved = async (action: string, run: () => Promise<NoticeChange>): Promise<WriteOutcome> => {
     let result: NoticeChange;
     try {
@@ -227,7 +229,7 @@ function conversationDeps(bot: ConnectedBot, update: ParsedUpdate, request: Requ
   const patch = async (noticeId: string, raw: unknown): Promise<WriteOutcome> => {
     const parsed = noticePatchSchema.safeParse(raw);
     if (!parsed.success) return { ok: false, message: firstIssue(parsed.error, "That could not be read.") };
-    return saved(noticePatchAuditAction(parsed.data), () => patchStatusNotice(noticeId, parsed.data));
+    return saved(noticePatchAuditAction(parsed.data), () => patchStatusNotice(noticeId, parsed.data, actor));
   };
   return {
     now: () => Date.now(),
@@ -249,12 +251,12 @@ function conversationDeps(bot: ConnectedBot, update: ParsedUpdate, request: Requ
       const schemaFor = await currentCreateNoticeSchema();
       const parsed = (await schemaFor(input)).safeParse(input);
       if (!parsed.success) return { ok: false, message: firstIssue(parsed.error, "Check the details and try again.") };
-      return saved("create", () => createStatusNotice(parsed.data));
+      return saved("create", () => createStatusNotice(parsed.data, actor));
     },
     addEntry: async (noticeId, text) => {
       const parsed = entryTextSchema.safeParse({ text });
       if (!parsed.success) return { ok: false, message: firstIssue(parsed.error, "Enter a message.") };
-      return saved("add_entry", () => addStatusNoticeEntry(noticeId, parsed.data.text));
+      return saved("add_entry", () => addStatusNoticeEntry(noticeId, parsed.data.text, actor));
     },
     closeNotice: (noticeId, message) => patch(noticeId, { status: "resolved", message }),
     setSchedule: (noticeId, start, end) => patch(noticeId, { scheduledStart: start, scheduledEnd: end }),
