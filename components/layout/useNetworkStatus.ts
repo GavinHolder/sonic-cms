@@ -15,7 +15,13 @@ export interface NetworkStatusQuery {
  * Does nothing at all (no request, no timers, no listeners) while `enabled` is false.
  * Refreshes every `intervalSeconds` while the tab is visible, and when the tab regains focus.
  */
-export function useNetworkStatus(enabled: boolean, intervalSeconds: number, initial: NetworkStatus | null = null): NetworkStatusQuery {
+export function useNetworkStatus(
+  enabled: boolean,
+  intervalSeconds: number,
+  initial: NetworkStatus | null = null,
+  /** True for the status page: also fetch notices and incidents. The navbar button leaves it off. */
+  detail = false,
+): NetworkStatusQuery {
   const [query, setQuery] = useState<NetworkStatusQuery>({ status: initial, isLoading: initial === null, isError: false });
 
   useEffect(() => {
@@ -26,7 +32,7 @@ export function useNetworkStatus(enabled: boolean, intervalSeconds: number, init
     const load = async () => {
       lastLoadAt = Date.now();
       try {
-        const res = await fetch(NETWORK_STATUS_API_PATH, { headers: { Accept: "application/json" } });
+        const res = await fetch(detail ? `${NETWORK_STATUS_API_PATH}?detail=1` : NETWORK_STATUS_API_PATH, { headers: { Accept: "application/json" } });
         if (!res.ok) throw new Error(`Status request failed: ${res.status}`);
         const status = parseNetworkStatus(await res.json());
         if (!cancelled) setQuery({ status, isLoading: false, isError: false });
@@ -51,7 +57,7 @@ export function useNetworkStatus(enabled: boolean, intervalSeconds: number, init
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [enabled, intervalSeconds]);
+  }, [enabled, intervalSeconds, detail]);
 
   return query;
 }

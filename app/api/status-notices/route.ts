@@ -8,10 +8,11 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireRole, handleApiError } from "@/lib/api-middleware";
-import { createNotice, createNoticeSchema } from "@/lib/status-notices";
+import { requireRole } from "@/lib/api-middleware";
+import { createNotice } from "@/lib/status-notices";
+import { createNoticeSchema } from "@/lib/status-notices-schemas";
 import { changeStatusNotices, readStatusNotices } from "@/lib/status-notices-server";
-import { noticeChangeResponse, readValidBody } from "@/lib/status-notices-http";
+import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    return handleApiError(error);
+    return noticeErrorResponse(error);
   }
 }
 
@@ -44,8 +45,8 @@ export async function POST(request: NextRequest) {
     if (!body.ok) return body.response;
 
     const result = await changeStatusNotices((notices, { now, newId }) => createNotice(notices, body.data, now, newId));
-    return noticeChangeResponse(result, 201);
+    return noticeChangeResponse(request, user, "create", result, 201);
   } catch (error) {
-    return handleApiError(error);
+    return noticeErrorResponse(error);
   }
 }

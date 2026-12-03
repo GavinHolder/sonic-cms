@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   CLOSING_MESSAGES,
+  MAX_PUBLIC_RESOLVED,
+  NoticeStoreError,
+  capNotices,
+  parseStoredNoticesStrict,
   MAX_ENTRIES_PER_NOTICE,
   MAX_NOTICES,
   MAX_NOTICE_AREA,
@@ -11,14 +15,11 @@ import {
   cleanMessage,
   closeNotice,
   createNotice,
-  createNoticeSchema,
   deleteNotice,
   editNoticeEntry,
-  entryTextSchema,
   maintenancePhase,
   noticeEndedAt,
   noticeLevel,
-  noticePatchSchema,
   noticeTypeLabel,
   parseStoredNotices,
   reopenNotice,
@@ -27,6 +28,7 @@ import {
   toPublicNotices,
   type Notice,
 } from "@/lib/status-notices";
+import { createNoticeSchema, entryTextSchema, noticePatchSchema } from "@/lib/status-notices-schemas";
 
 const NOW = "2026-12-03T10:00:00.000Z";
 const KNOWN = ["Core", "Fibre", "Wireless", "Voice"];
@@ -63,6 +65,17 @@ const OUTAGE = { category: "outage", kind: "full", services: ["Fibre"], area: "N
 describe("cleaning", () => {
   it("cleanLine removes control characters and collapses whitespace", () => {
     expect(cleanLine(`  North${NUL}\tarea\n${ESC}[31m ${LS} `)).toBe("North area [31m");
+  });
+  it("removes zero-width and bidi characters from lines and messages", () => {
+    const c = (code: number) => String.fromCharCode(code);
+    const invisible = [0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff].map(c);
+    for (const char of invisible) {
+      expect(cleanLine(`Vo${char}ice`)).toBe("Voice");
+      expect(cleanMessage(`Line${char} one\nLine two${char}`)).toBe("Line one\nLine two");
+    }
+    expect(cleanLine(invisible.join(""))).toBe("");
+    // Ordinary non-Latin text and emoji joiners outside those ranges are untouched.
+    expect(cleanLine("Zürich — café")).toBe("Zürich — café");
   });
   it("cleanMessage keeps line breaks and removes other control characters", () => {
     expect(cleanMessage(`Line one\r\nLine${NUL} two${ESC}\n\n\n\nLine three${LS}  `)).toBe("Line one\nLine two\n\nLine three");
@@ -123,6 +136,12 @@ describe("createNoticeSchema — services", () => {
   it("General alone is allowed whatever the known list is", () => {
     const out = parse(["general"]);
     expect(out.success && out.data.services).toEqual(["General"]);
+  });
+
+  it("names that differ only by a zero-width or bidi character are the same service", () => {
+    const out = parse([`Fib${String.fromCharCode(0x200b)}re`, `${String.fromCharCode(0x202e)}Fibre`]);
+    expect(out.success && out.data.services).toEqual(["Fibre"]);
+    expect(parse([String.fromCharCode(0x200b)]).success).toBe(false);
   });
 
   it("merges duplicates", () => {
@@ -343,13 +362,40 @@ describe("list operations", () => {
     });
   });
 
-  it("keeps only the newest MAX_NOTICES", () => {
-    const full = Array.from({ length: MAX_NOTICES }, (_, i) => make({ id: `old-${i}` }));
-    const result = createNotice(full, schema.parse({ category: "info", services: ["Core"], text: "Hi" }), NOW, ids());
+  it("over the cap the oldest RESOLVED notices make room; an open notice is never dropped", () => {
+    const input = schema.parse({ category: "info", services: ["Core"], text: "Hi" });
+    // Oldest two are open, the two before them resolved.
+    const full = Array.from({ length: MAX_NOTICES }, (_, i) =>
+      make({ id: `n-${i}`, ...(i === MAX_NOTICES - 3 || i === MAX_NOTICES - 4 ? { status: "resolved" as const, resolvedAt: NOW } : {}) }));
+    const result = createNotice(full, input, NOW, ids());
     if (!result.ok) throw new Error("expected ok");
     expect(result.notices).toHaveLength(MAX_NOTICES);
     expect(result.notices[0].id).toBe("id-1");
-    expect(result.notices.some((n) => n.id === `old-${MAX_NOTICES - 1}`)).toBe(false);
+    const kept = result.notices.map((n) => n.id);
+    expect(kept).not.toContain(`n-${MAX_NOTICES - 3}`);
+    expect(kept).toContain(`n-${MAX_NOTICES - 4}`);
+    expect(kept).toContain(`n-${MAX_NOTICES - 1}`);
+    expect(kept).toContain(`n-${MAX_NOTICES - 2}`);
+  });
+
+  it("refuses a new notice when every stored one is open, and changes nothing", () => {
+    const full = Array.from({ length: MAX_NOTICES }, (_, i) => make({ id: `n-${i}` }));
+    const result = createNotice(full, schema.parse({ category: "info", services: ["Core"], text: "Hi" }), NOW, ids());
+    expect(result).toEqual({ ok: false, code: "LIMIT", message: "Too many open updates. Resolve some first." });
+  });
+
+  it("capNotices: under the cap unchanged; over it drops oldest resolved only; null when all are open", () => {
+    const few = [make({ id: "a" }), make({ id: "b" })];
+    expect(capNotices(few)).toBe(few);
+    const mixed = [
+      ...Array.from({ length: MAX_NOTICES }, (_, i) => make({ id: `open-${i}` })),
+      make({ id: "r-new", status: "resolved", resolvedAt: NOW }),
+      make({ id: "r-old", status: "resolved", resolvedAt: NOW }),
+      make({ id: "open-last" }),
+    ];
+    expect(capNotices(mixed.slice(0, MAX_NOTICES + 2))?.map((n) => n.id).slice(-1)).toEqual([`open-${MAX_NOTICES - 1}`]);
+    expect(capNotices(mixed)).toBeNull();
+    expect(capNotices(Array.from({ length: MAX_NOTICES + 1 }, (_, i) => make({ id: `o-${i}` })))).toBeNull();
   });
 
   it("does not change the list it was given", () => {
@@ -388,7 +434,7 @@ describe("list operations", () => {
     expect(closed.notice.resolvedAt).toBe(later);
     expect(closed.notice.entries).toEqual([
       { id: "e1", text: "Fibre is down.", at: NOW },
-      { id: "id-1", text: "This issue has been resolved. Services are back to normal.", at: later },
+      { id: "id-1", text: "This issue has been resolved. Services are back to normal.", at: later, closing: true },
     ]);
     // Closing twice must not add the message twice.
     expect(closeNotice(closed.notices, "n1", "Again", later, ids())).toMatchObject({ ok: false, code: "INVALID" });
@@ -401,6 +447,53 @@ describe("list operations", () => {
     expect(closed.notice.entries).toHaveLength(MAX_ENTRIES_PER_NOTICE + 1);
     const reread = parseStoredNotices(JSON.parse(JSON.stringify(closed.notices)));
     expect(reread[0].entries[MAX_ENTRIES_PER_NOTICE].text).toBe("Maintenance completed.");
+  });
+
+  it("close → reopen → close at the entry limit replaces the closing message instead of growing the list", () => {
+    const full = make({ entries: Array.from({ length: MAX_ENTRIES_PER_NOTICE }, (_, i) => ({ id: `e${i}`, text: `update ${i}`, at: NOW })) });
+    const newId = ids();
+    const first = closeNotice([full], "n1", "First closing message.", "2026-12-03T11:00:00.000Z", newId);
+    if (!first.ok) throw new Error("expected ok");
+    const reopened = reopenNotice(first.notices, "n1");
+    if (!reopened.ok) throw new Error("expected ok");
+    expect(reopened.notice.entries).toHaveLength(MAX_ENTRIES_PER_NOTICE + 1);
+    // Still at the limit for ordinary follow-ups (the closing message does not count, 30 others do).
+    expect(addNoticeEntry(reopened.notices, "n1", "One more", NOW, newId)).toMatchObject({ ok: false, code: "LIMIT" });
+
+    const second = closeNotice(reopened.notices, "n1", "Second closing message.", "2026-12-03T12:00:00.000Z", newId);
+    if (!second.ok) throw new Error("expected ok");
+    expect(second.notice.entries).toHaveLength(MAX_ENTRIES_PER_NOTICE + 1);
+    expect(second.notice.entries.filter((e) => e.closing)).toEqual([
+      { id: "id-2", text: "Second closing message.", at: "2026-12-03T12:00:00.000Z", closing: true },
+    ]);
+    expect(second.notice.entries.some((e) => e.text === "First closing message.")).toBe(false);
+    expect(second.notice.entries.slice(0, MAX_ENTRIES_PER_NOTICE).map((e) => e.text)).toEqual(full.entries.map((e) => e.text));
+
+    // Many cycles never exceed the cap, and the newest message survives a re-read.
+    let list = second.notices;
+    for (let i = 0; i < 5; i += 1) {
+      const open = reopenNotice(list, "n1");
+      if (!open.ok) throw new Error("expected ok");
+      const shut = closeNotice(open.notices, "n1", `Closing ${i}`, NOW, newId);
+      if (!shut.ok) throw new Error("expected ok");
+      list = shut.notices;
+    }
+    expect(list[0].entries).toHaveLength(MAX_ENTRIES_PER_NOTICE + 1);
+    const reread = parseStoredNoticesStrict(JSON.parse(JSON.stringify(list)));
+    expect(reread?.[0].entries.at(-1)).toMatchObject({ text: "Closing 4", closing: true });
+  });
+
+  it("a follow-up added after a reopen stays; the next close still replaces the old closing message", () => {
+    const newId = ids();
+    const closed = closeNotice([make()], "n1", "Old closing.", NOW, newId);
+    if (!closed.ok) throw new Error("expected ok");
+    const reopened = reopenNotice(closed.notices, "n1");
+    if (!reopened.ok) throw new Error("expected ok");
+    const added = addNoticeEntry(reopened.notices, "n1", "It came back.", NOW, newId);
+    if (!added.ok) throw new Error("expected ok");
+    const again = closeNotice(added.notices, "n1", "New closing.", NOW, newId);
+    if (!again.ok) throw new Error("expected ok");
+    expect(again.notice.entries.map((e) => e.text)).toEqual(["Fibre is down.", "It came back.", "New closing."]);
   });
 
   it("reopenNotice appends nothing, clears resolvedAt, and maintenance returns to the phase its times imply", () => {
@@ -467,7 +560,57 @@ describe("parseStoredNotices", () => {
     ]);
     expect(out.map((n) => n.id)).toEqual(["ok"]);
     expect(out[0].entries).toHaveLength(MAX_ENTRIES_PER_NOTICE + 1);
-    expect(parseStoredNotices(Array.from({ length: 500 }, (_, i) => make({ id: `n${i}` })))).toHaveLength(MAX_NOTICES);
+  });
+
+  it("over the cap on read: oldest resolved are dropped, open notices are all kept", () => {
+    const resolved = (i: number) => make({ id: `r${i}`, status: "resolved", resolvedAt: NOW });
+    const out = parseStoredNotices([
+      ...Array.from({ length: 150 }, (_, i) => make({ id: `o${i}` })),
+      ...Array.from({ length: 100 }, (_, i) => resolved(i)),
+    ]);
+    expect(out).toHaveLength(MAX_NOTICES);
+    expect(out.filter((n) => n.status === "open")).toHaveLength(150);
+    expect(out.at(-1)?.id).toBe("r49");
+    expect(parseStoredNotices(Array.from({ length: 260 }, (_, i) => make({ id: `o${i}` })))).toHaveLength(260);
+  });
+
+  it("the closing flag is kept (once) and anything else on an entry is not", () => {
+    const [out] = parseStoredNotices([{ ...make(), entries: [
+      { id: "a", text: "one", at: NOW, closing: true, by: "alice" },
+      { id: "b", text: "two", at: NOW, closing: true },
+      { id: "c", text: "three", at: NOW, closing: "yes" },
+    ] }]);
+    expect(out.entries).toEqual([
+      { id: "a", text: "one", at: NOW, closing: true },
+      { id: "b", text: "two", at: NOW },
+      { id: "c", text: "three", at: NOW },
+    ]);
+  });
+});
+
+describe("parseStoredNoticesStrict (write path)", () => {
+  it("returns the list when everything reads cleanly, including an empty list", () => {
+    expect(parseStoredNoticesStrict([])).toEqual([]);
+    const list = [make(), make({ id: "n2", category: "maintenance", kind: "emergency" })];
+    expect(parseStoredNoticesStrict(JSON.parse(JSON.stringify(list)))).toEqual(list);
+  });
+
+  it.each([
+    ["not a list", { notices: [] }],
+    ["null", null],
+    ["text", "[]"],
+    ["one notice that does not parse", [make(), { id: "broken" }]],
+    ["a notice with an unknown category", [{ ...make(), category: "critical" }]],
+    ["a notice with no entries", [{ ...make(), entries: [] }]],
+    ["one entry that does not parse", [{ ...make(), entries: [{ id: "e1", text: "ok", at: NOW }, { id: "e2", text: 5, at: NOW }] }]],
+    ["an entry with no readable time", [{ ...make(), entries: [{ id: "e1", text: "ok", at: "yesterday" }] }]],
+    ["more entries than can be kept", [{ ...make(), entries: Array.from({ length: MAX_ENTRIES_PER_NOTICE + 2 }, (_, i) => ({ id: `e${i}`, text: "x", at: NOW })) }]],
+  ])("null for %s", (_name, raw) => {
+    expect(parseStoredNoticesStrict(raw)).toBeNull();
+  });
+
+  it("NoticeStoreError carries the plain message", () => {
+    expect(new NoticeStoreError().message).toBe("The updates file could not be read. Nothing was changed.");
   });
 
   it("cleans stored text and ignores a window on non-maintenance notices", () => {
@@ -512,6 +655,29 @@ describe("public shape", () => {
     expect(toPublicNotices(list, NOW).map((n) => n.id)).toEqual([
       "open-old", "resolved-recent", "maint-overdue", "maint-auto-closed-recent", "maint-future", "maint-no-end-ancient",
     ]);
+  });
+
+  it("sends every open notice but only the 50 most recently resolved", () => {
+    const day = 24 * HOUR;
+    const resolved = Array.from({ length: 70 }, (_, i) =>
+      make({ id: `r${i}`, status: "resolved", resolvedAt: new Date(Date.parse(NOW) - (i + 1) * (day / 4)).toISOString() }));
+    const open = Array.from({ length: 60 }, (_, i) => make({ id: `o${i}` }));
+    // Stored order is not by resolved time: reverse the resolved ones.
+    const out = toPublicNotices([...open, ...[...resolved].reverse()], NOW);
+    expect(out.filter((n) => n.status === "open")).toHaveLength(60);
+    const sent = out.filter((n) => n.status === "resolved").map((n) => n.id);
+    expect(sent).toHaveLength(MAX_PUBLIC_RESOLVED);
+    expect(sent).toContain("r0");
+    expect(sent).toContain("r49");
+    expect(sent).not.toContain("r50");
+    expect(JSON.stringify(out)).not.toContain("closing");
+  });
+
+  it("the closing flag is not sent to visitors", () => {
+    const closed = closeNotice([make()], "n1", "Done.", NOW, ids());
+    if (!closed.ok) throw new Error("expected ok");
+    const [out] = toPublicNotices(closed.notices, NOW);
+    expect(out.entries).toEqual([{ text: "Fibre is down.", at: NOW }, { text: "Done.", at: NOW }]);
   });
 
   it("sanitisePublicNotices re-checks a received list with the same allow-list", () => {

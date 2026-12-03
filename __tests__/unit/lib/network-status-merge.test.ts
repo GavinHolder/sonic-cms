@@ -37,6 +37,7 @@ function feed(overrides: Partial<NetworkStatus> = {}): NetworkStatus {
     recentIncidents: [],
     checkedAt: NOW,
     notices: [],
+    generatedAt: NOW,
     ...overrides,
   };
 }
@@ -85,6 +86,12 @@ describe("extra services", () => {
   });
   it.each([null, undefined, 5, {}, true])("gives an empty list for %j", (value) => {
     expect(normaliseExtraServices(value)).toEqual([]);
+  });
+  it("names that differ only by an invisible character are one service", () => {
+    const zeroWidth = String.fromCharCode(0x200b);
+    const rightToLeft = String.fromCharCode(0x202e);
+    expect(normaliseExtraServices(["Voice", `Vo${zeroWidth}ice`, `${rightToLeft}Voice`, `Voice${String.fromCharCode(0xfeff)}`])).toEqual(["Voice"]);
+    expect(knownServiceNames(["Fibre"], [`Fib${zeroWidth}re`, "Voice"])).toEqual(["Fibre", "Voice"]);
   });
   it("knownServiceNames lists feed services first and drops extras that repeat a feed name whatever the case", () => {
     expect(knownServiceNames(["Core", "Fibre"], ["fibre", "Voice", "CORE ", "voice", "Hosting"])).toEqual(["Core", "Fibre", "Voice", "Hosting"]);
@@ -199,6 +206,21 @@ describe("mergeNoticesIntoStatus", () => {
       { name: "Fibre", state: "degraded", since: null },
       { name: "Voice", state: "degraded", since: null },
     ]);
+  });
+
+  it("records the instant it worked the states out, and the page view uses that same instant", () => {
+    const later = iso(3);
+    const window = maint({ scheduledStart: iso(2), scheduledEnd: iso(5) });
+    const merged = mergeNoticesIntoStatus(feed({ checkedAt: NOW }), [window], later);
+    expect(merged.generatedAt).toBe(later);
+    expect(merged.checkedAt).toBe(NOW);
+    // At checkedAt it would still be "Scheduled"; the state says maintenance, so the card must too.
+    expect(merged.state).toBe("maintenance");
+    expect(buildStatusView(merged).maintenance[0].phaseLabel).toBe("In progress");
+    const round = parseNetworkStatus(JSON.parse(JSON.stringify(merged)));
+    expect(round.generatedAt).toBe(later);
+    expect(buildStatusView(round).maintenance[0].phaseLabel).toBe("In progress");
+    expect(parseNetworkStatus({ ...merged, generatedAt: "nonsense" }).generatedAt).toBe(NOW);
   });
 
   it("does not change what it was given", () => {

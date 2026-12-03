@@ -19,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
  * on in the navbar settings; otherwise it is a normal 404.
  */
 export default async function NetworkStatusPage() {
-  const { enabled, status } = await getNetworkStatus();
+  const { enabled, status } = await getNetworkStatus({ detail: true });
   if (!enabled) notFound();
   return <NetworkStatusPageClient initialStatus={status} />;
 }

@@ -2,14 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { UserRole } from '@prisma/client'
 import { generateAccessToken } from '@/lib/auth'
-import type { Notice, NoticeChange } from '@/lib/status-notices'
+import { NoticeStoreError, type Notice, type NoticeChange } from '@/lib/status-notices'
 
 // Storage is mocked: the routes must never touch the real data/status-notices.json in a test.
 // The fake keeps the list in memory and applies the same pure change functions the real store does.
-const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, seq: 0 }))
+const store = vi.hoisted(() => ({ notices: [] as unknown[], writes: 0, seq: 0, failWith: null as Error | null }))
 vi.mock('@/lib/status-notices-server', () => ({
   readStatusNotices: vi.fn(async () => store.notices),
   changeStatusNotices: vi.fn(async (change: (n: Notice[], t: { now: string; newId: () => string }) => NoticeChange) => {
+    if (store.failWith) throw store.failWith
     const result = change(store.notices as Notice[], { now: '2026-12-03T10:00:00.000Z', newId: () => `id-${++store.seq}` })
     if (result.ok) { store.notices = result.notices; store.writes += 1 }
     return result
@@ -20,6 +21,14 @@ vi.mock('@/lib/status-notices-server', () => ({
 const known = vi.hoisted(() => ({ names: ['Core', 'Fibre', 'Wireless', 'Voice'], complete: true }))
 vi.mock('@/lib/network-status-fetch', () => ({
   getKnownStatusServices: vi.fn(async () => ({ names: known.names, complete: known.complete })),
+}))
+
+// The audit log writes to the database: recorded here instead.
+const audit = vi.hoisted(() => ({ calls: [] as Array<{ user: { userId: string; role: string } | null; entry: Record<string, unknown> }> }))
+vi.mock('@/lib/audit-log', () => ({
+  auditLog: vi.fn(async (_request: unknown, user: { userId: string; role: string } | null, entry: Record<string, unknown>) => {
+    audit.calls.push({ user, entry })
+  }),
 }))
 
 import { GET as listGET, POST as createPOST } from '@/app/api/status-notices/route'
@@ -77,6 +86,8 @@ beforeEach(() => {
   store.notices = []
   store.writes = 0
   store.seq = 0
+  store.failWith = null
+  audit.calls = []
   known.names = ['Core', 'Fibre', 'Wireless', 'Voice']
   known.complete = true
   seed()
@@ -136,7 +147,7 @@ describe('status notices — an EDITOR can run the whole life cycle', () => {
     const resolved = (await (await patch('id-1', CLOSE, UserRole.EDITOR)).json()).data
     expect(resolved).toMatchObject({ status: 'resolved', resolvedAt: '2026-12-03T10:00:00.000Z' })
     expect(resolved.entries).toHaveLength(3)
-    expect(resolved.entries[2]).toEqual({ id: 'id-4', text: CLOSE.message, at: '2026-12-03T10:00:00.000Z' })
+    expect(resolved.entries[2]).toEqual({ id: 'id-4', text: CLOSE.message, at: '2026-12-03T10:00:00.000Z', closing: true })
 
     const reopened = (await (await patch('id-1', { status: 'open' }, UserRole.EDITOR)).json()).data
     expect(reopened).toMatchObject({ status: 'open', resolvedAt: null })
@@ -271,5 +282,88 @@ describe('status notices — unknown ids → 404', () => {
     expect((await entryPOST(req('POST', `${BASE}/nope/entries`, { text: 'x' }, E), ctx({ id: 'nope' }))).status).toBe(404)
     expect((await entryPATCH(req('PATCH', `${BASE}/n1/entries/nope`, { text: 'x' }, E), ctx({ id: 'n1', entryId: 'nope' }))).status).toBe(404)
     expect(store.writes).toBe(0)
+  })
+})
+
+describe('status notices — audit line on every successful write', () => {
+  const ACTIONS = ['create', 'close', 'reopen', 'edit_times', 'delete', 'add_entry', 'edit_entry']
+
+  it.each(WRITES.map(([name, call], i) => [name, call, ACTIONS[i]] as const))('%s records who did it, never the text', async (_name, call, action) => {
+    const res = await call(UserRole.EDITOR)
+    expect(audit.calls).toHaveLength(1)
+    const [{ user, entry }] = audit.calls
+    expect(user).toMatchObject({ userId: 'user-1', role: UserRole.EDITOR })
+    expect(entry).toMatchObject({ action, resource: 'status-notice', details: { role: UserRole.EDITOR } })
+    expect(typeof entry.resourceId).toBe('string')
+    expect(Object.keys(entry.details as object)).toEqual(['role'])
+    const logged = JSON.stringify(entry)
+    for (const text of ['investigating', 'Fibre is down', 'Update.', 'Fixed text', 'resolved. Services']) expect(logged).not.toContain(text)
+    // The acting user is never part of the answer.
+    const answer = JSON.stringify(await res.json())
+    for (const who of ['user-1', 'testuser', 'test@example.com']) expect(answer).not.toContain(who)
+  })
+
+  it('nothing is recorded when the write is refused', async () => {
+    await createPOST(req('POST', BASE, VALID))
+    await createPOST(req('POST', BASE, VALID, UserRole.VIEWER))
+    await createPOST(req('POST', BASE, { ...VALID, text: '' }, UserRole.EDITOR))
+    await patch('nope', CLOSE, UserRole.EDITOR)
+    expect(audit.calls).toEqual([])
+  })
+})
+
+describe('status notices — store problems and limits', () => {
+  it.each(WRITES)('%s: a store that cannot be read safely → 500 with a plain message, nothing written or logged', async (_name, call) => {
+    store.failWith = new NoticeStoreError()
+    const res = await call(UserRole.EDITOR)
+    expect(res.status).toBe(500)
+    expect((await res.json()).error).toEqual({ code: 'STORE_UNREADABLE', message: 'The updates file could not be read. Nothing was changed.' })
+    expect(store.writes).toBe(0)
+    expect(audit.calls).toEqual([])
+  })
+
+  it('too many open updates → 400 and nothing written', async () => {
+    const one = seed()
+    store.notices = Array.from({ length: 200 }, (_, i) => ({ ...one, id: `n${i}` }))
+    const res = await createPOST(req('POST', BASE, VALID, UserRole.EDITOR))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.message).toBe('Too many open updates. Resolve some first.')
+    expect(store.writes).toBe(0)
+  })
+
+  it('a declared Content-Length over 16 KB is refused before the body is read', async () => {
+    const request = new NextRequest(BASE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': String(16 * 1024 + 1), cookie: cookieFor(UserRole.EDITOR) },
+      body: JSON.stringify(VALID),
+    })
+    const read = vi.spyOn(request, 'text')
+    const res = await createPOST(request)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.message).toBe('That is too much text.')
+    expect(read).not.toHaveBeenCalled()
+    expect(request.bodyUsed).toBe(false)
+    expect(store.writes).toBe(0)
+  })
+
+  it('a body over 16 KB with no declared length is cut off while streaming', async () => {
+    const chunk = new TextEncoder().encode('a'.repeat(4096))
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { sent += 1; controller.enqueue(chunk) },
+    })
+    const request = new NextRequest(BASE, {
+      method: 'POST', body, duplex: 'half',
+      headers: { 'Content-Type': 'application/json', cookie: cookieFor(UserRole.EDITOR) },
+    } as ConstructorParameters<typeof NextRequest>[1] & { duplex: 'half' })
+    const res = await createPOST(request)
+    expect(res.status).toBe(400)
+    expect(sent).toBeLessThan(20)
+    expect(store.writes).toBe(0)
+  })
+
+  it('a body just under the limit is still read and validated', async () => {
+    const res = await createPOST(req('POST', BASE, { ...VALID, text: 'a'.repeat(1000), padding: 'p'.repeat(14_000) }, UserRole.EDITOR))
+    expect(res.status).toBe(201)
   })
 })

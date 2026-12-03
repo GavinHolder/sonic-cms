@@ -3,10 +3,11 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireRole, handleApiError } from "@/lib/api-middleware";
-import { editNoticeEntry, entryTextSchema } from "@/lib/status-notices";
+import { requireRole } from "@/lib/api-middleware";
+import { editNoticeEntry } from "@/lib/status-notices";
+import { entryTextSchema } from "@/lib/status-notices-schemas";
 import { changeStatusNotices } from "@/lib/status-notices-server";
-import { noticeChangeResponse, readValidBody } from "@/lib/status-notices-http";
+import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +24,8 @@ export async function PATCH(
     if (!body.ok) return body.response;
 
     const result = await changeStatusNotices((notices) => editNoticeEntry(notices, id, entryId, body.data.text));
-    return noticeChangeResponse(result);
+    return noticeChangeResponse(request, user, "edit_entry", result);
   } catch (error) {
-    return handleApiError(error);
+    return noticeErrorResponse(error);
   }
 }

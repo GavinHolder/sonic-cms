@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import {
   GENERAL_SERVICE,
   KINDS_BY_CATEGORY,
@@ -52,6 +52,8 @@ function missing(draft: Draft): string | null {
 /** "Post an update" form for Admin → Network Status Updates. */
 export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  // Service names are free text, so ids are built from a generated id and the position, never the name.
+  const serviceIdBase = useId();
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   const kinds = draft.category === "" ? [] : KINDS_BY_CATEGORY[draft.category];
@@ -125,19 +127,20 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
         <fieldset className="mb-3" aria-describedby="noticeServicesHelp">
           <legend className="form-label fw-semibold fs-6 mb-1">Services affected</legend>
           <div className="d-flex flex-wrap column-gap-3">
-            {[...services, GENERAL_SERVICE].map((name) => {
+            {[...services, GENERAL_SERVICE].map((name, index) => {
               const checked = draft.services.includes(name);
+              const id = `${serviceIdBase}-service-${index}`;
               return (
                 <div className="form-check py-1" key={name}>
                   <input
                     className="form-check-input"
                     type="checkbox"
-                    id={`noticeService-${name}`}
+                    id={id}
                     checked={checked}
                     disabled={!checked && atLimit && name !== GENERAL_SERVICE}
                     onChange={(event) => toggleService(name, event.target.checked)}
                   />
-                  <label className="form-check-label" htmlFor={`noticeService-${name}`}>{name}</label>
+                  <label className="form-check-label" htmlFor={id}>{name}</label>
                 </div>
               );
             })}

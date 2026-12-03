@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CLOSING_MESSAGES, MAX_NOTICE_TEXT, type NoticeCategory } from "@/lib/status-notices";
 
 interface ClosingMessageModalProps {
@@ -10,10 +10,15 @@ interface ClosingMessageModalProps {
   onCancel: () => void;
 }
 
+const FOCUSABLE = 'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 /**
  * In-app dialog asking for the closing message before a notice is marked
  * resolved (or maintenance marked completed). The message is prefilled and
  * editable; it becomes the final update visitors see.
+ *
+ * Keyboard: focus starts in the message, Tab and Shift+Tab stay inside the
+ * dialog, Escape cancels, and focus goes back to the button that opened it.
  */
 export default function ClosingMessageModal({ category, busy, onConfirm, onCancel }: ClosingMessageModalProps) {
   const [message, setMessage] = useState(CLOSING_MESSAGES[category]);
@@ -21,9 +26,43 @@ export default function ClosingMessageModal({ category, busy, onConfirm, onCance
   const fieldId = useId();
   const maintenance = category === "maintenance";
   const empty = message.trim() === "";
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Give focus back to whatever opened the dialog (if it is still on the page).
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => { if (opener && document.contains(opener)) opener.focus(); };
+  }, []);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onCancel(); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (!busy) onCancel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      // Wrap at both ends, and pull focus back in if it somehow left the dialog.
+      if (!dialog.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [busy, onCancel]);
@@ -31,7 +70,7 @@ export default function ClosingMessageModal({ category, busy, onConfirm, onCance
   return (
     <>
       <div className="modal-backdrop fade show" style={{ zIndex: 5000 }} onClick={busy ? undefined : onCancel} />
-      <div className="modal fade show d-block" tabIndex={-1} style={{ zIndex: 5005 }} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div ref={dialogRef} className="modal fade show d-block" style={{ zIndex: 5005 }} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-dialog modal-dialog-centered">
           <form
             className="modal-content"

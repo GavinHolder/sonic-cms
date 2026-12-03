@@ -103,6 +103,12 @@ export interface NetworkStatus {
   checkedAt: string;
   /** Staff-written notices visitors may see (open, or resolved recently). Never from the feed. */
   notices: PublicNotice[];
+  /**
+   * ISO time the states were worked out (feed + notices combined). Everything that
+   * depends on "now" (a maintenance notice's phase, which tab it is in) uses this
+   * one instant, on the server and in the browser.
+   */
+  generatedAt: string;
 }
 
 export function normaliseState(value: unknown): NetworkState {
@@ -112,7 +118,7 @@ export function normaliseState(value: unknown): NetworkState {
 }
 
 export function unknownStatus(checkedAt: string): NetworkStatus {
-  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [] };
+  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [], generatedAt: checkedAt };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -177,7 +183,7 @@ export function sanitiseStatusFeed(raw: unknown, checkedAt: string): NetworkStat
     if (recentIncidents.length === MAX_INCIDENTS) break;
   }
 
-  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [] };
+  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [], generatedAt: checkedAt };
 }
 
 /**
@@ -199,7 +205,9 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
   };
   // The proxy already combined feed and notices; states are kept as sent (each still
   // has to be one of the five known states) and the notices go through their own allow-list.
-  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices) };
+  const generatedAt =
+    typeof raw.generatedAt === "string" && !Number.isNaN(Date.parse(raw.generatedAt)) ? raw.generatedAt.slice(0, 40) : checkedAt;
+  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt };
 }
 
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────
@@ -497,7 +505,9 @@ export function mergeNoticesIntoStatus(
     .filter(([key]) => !listedKeys.has(key))
     .map(([, service]) => ({ name: service.name, state: service.state, since: null }));
 
-  return { ...feed, state, groups: [...groups, ...noticeOnly].slice(0, MAX_GROUPS + MAX_EXTRA_SERVICES), notices };
+  const at = typeof now === "number" ? now : Date.parse(now);
+  const generatedAt = Number.isNaN(at) ? feed.checkedAt : new Date(at).toISOString();
+  return { ...feed, state, groups: [...groups, ...noticeOnly].slice(0, MAX_GROUPS + MAX_EXTRA_SERVICES), notices, generatedAt };
 }
 
 // ── What the status page shows ──────────────────────────────────────────────
@@ -629,8 +639,10 @@ function placeNotice(notice: PublicNotice, now: string | number) {
  *   net, and the feed's recent incidents. Newest first.
  * - Staff times are real instants; feed times are wall-clock text with no zone,
  *   so ordering between the two kinds is approximate.
+ * - `now` defaults to status.generatedAt, the instant the states were worked out,
+ *   so a card's phase always matches the overall state shown with it.
  */
-export function buildStatusView(status: NetworkStatus, now: string | number): StatusView {
+export function buildStatusView(status: NetworkStatus, now: string | number = status.generatedAt): StatusView {
   type Item = { card: StatusCard; at: number };
   const lists: Record<StatusTab, Item[]> = { outages: [], maintenance: [], resolved: [] };
 

@@ -13,7 +13,10 @@ import { sendNotice } from "./noticeClient";
 type Load =
   | { state: "loading" }
   | { state: "error" }
-  | { state: "ready"; notices: Notice[]; services: string[]; now: number };
+  | { state: "ready"; notices: Notice[]; services: string[]; now: number; stale: "saved" | "background" | null };
+
+const REFRESH_MS = 60_000;
+const FOCUS_THROTTLE_MS = 5_000;
 
 async function fetchNotices(): Promise<Load> {
   try {
@@ -22,7 +25,7 @@ async function fetchNotices(): Promise<Load> {
     const json: unknown = await res.json();
     const body = typeof json === "object" && json !== null ? (json as { data?: unknown; services?: unknown }) : {};
     const services = Array.isArray(body.services) ? body.services.filter((s): s is string => typeof s === "string") : [];
-    return { state: "ready", notices: parseStoredNotices(body.data), services, now: Date.now() };
+    return { state: "ready", notices: parseStoredNotices(body.data), services, now: Date.now(), stale: null };
   } catch {
     return { state: "error" };
   }
@@ -40,12 +43,42 @@ export default function StatusNoticesManager() {
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState<Notice | null>(null);
 
-  const reload = useCallback(async () => { setLoad(await fetchNotices()); }, []);
+  // A list already on screen is never thrown away by a failed refresh: it is kept
+  // and marked stale ("saved" = a change went through but could not be re-read).
+  const reload = useCallback(async (reason: "saved" | "background") => {
+    const next = await fetchNotices();
+    setLoad((previous) =>
+      next.state === "ready" || previous.state !== "ready" ? next
+      : { ...previous, stale: previous.stale === "saved" ? "saved" : reason },
+    );
+  }, []);
 
+  // Load now, then again every minute and when the window gets focus, so the list
+  // and the phase badges ("Overdue") do not go out of date on a screen left open.
   useEffect(() => {
     let cancelled = false;
-    void fetchNotices().then((next) => { if (!cancelled) setLoad(next); });
-    return () => { cancelled = true; };
+    let lastAt = Date.now();
+    const refresh = () => {
+      lastAt = Date.now();
+      void fetchNotices().then((next) => {
+        if (cancelled) return;
+        setLoad((previous) =>
+          next.state === "ready" || previous.state !== "ready" ? next
+          : { ...previous, stale: previous.stale ?? "background" },
+        );
+      });
+    };
+    const onFocus = () => { if (!document.hidden && Date.now() - lastAt > FOCUS_THROTTLE_MS) refresh(); };
+    refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, []);
 
   const act: NoticeAct = useCallback(async (method, path, body, done) => {
@@ -53,7 +86,7 @@ export default function StatusNoticesManager() {
     const result = await sendNotice(method, path, body);
     if (result.ok) {
       toast.success(done);
-      await reload();
+      await reload("saved");
     } else {
       toast.error(result.message);
     }
@@ -83,13 +116,13 @@ export default function StatusNoticesManager() {
   if (load.state === "error") {
     return (
       <div className="alert alert-danger d-flex flex-wrap align-items-center gap-3" role="alert">
-        <span>The updates could not be loaded. Nothing has been changed.</span>
-        <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => { setLoad({ state: "loading" }); void reload(); }}>Try again</button>
+        <span>The updates could not be loaded.</span>
+        <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => { setLoad({ state: "loading" }); void reload("background"); }}>Try again</button>
       </div>
     );
   }
 
-  const { notices, services, now } = load;
+  const { notices, services, now, stale } = load;
   const isCurrent = (n: Notice) => n.status === "open" && !(n.category === "maintenance" && maintenancePhase(n, now) === "completed");
   const current = notices.filter(isCurrent);
   const past = notices.filter((n) => !isCurrent(n));
@@ -99,6 +132,18 @@ export default function StatusNoticesManager() {
 
   return (
     <div className="row g-4">
+      {stale !== null && (
+        <div className="col-12">
+          <div className="alert alert-warning d-flex flex-wrap align-items-center gap-3 mb-0" role="alert">
+            <span>
+              {stale === "saved"
+                ? "Saved, but the list could not be refreshed. Reload the page."
+                : "The list could not be refreshed, so it may be out of date."}
+            </span>
+            <button type="button" className="btn btn-sm btn-outline-secondary" disabled={busy} onClick={() => void reload("background")}>Try again</button>
+          </div>
+        </div>
+      )}
       <div className="col-12 col-xl-5">
         <NoticeForm
           services={services}

@@ -77,7 +77,7 @@ function IncidentCard({ card }: { card: StatusCard }) {
 }
 
 export default function NetworkStatusPageClient({ initialStatus }: { initialStatus: NetworkStatus }) {
-  const { status: live, isLoading, isError } = useNetworkStatus(true, REFRESH_SECONDS, initialStatus);
+  const { status: live, isLoading, isError } = useNetworkStatus(true, REFRESH_SECONDS, initialStatus, true);
   const [tab, setTab] = useState<StatusTab>("outages");
   const [picked, setPicked] = useState<string | null>(null);
   const pageRef = useRef<HTMLElement>(null);
@@ -103,8 +103,9 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
   const overall: NetworkState = unavailable ? "unknown" : status.state;
   const meta = STATUS_META[overall];
 
-  // The server's own clock decides which tab a notice is in, so server and browser agree.
-  const view = useMemo(() => buildStatusView(status, status.checkedAt), [status]);
+  // Built from the same instant the server used for the overall state (status.generatedAt),
+  // so the summary and the cards can never disagree about a maintenance phase.
+  const view = useMemo(() => buildStatusView(status), [status]);
   const service = picked !== null && status.groups.some((g) => g.name === picked) ? picked : null;
   const lists = useMemo(
     () => Object.fromEntries(STATUS_TABS.map((t) => [t, view[t].filter((c) => cardMatchesService(c, service))])) as Record<StatusTab, StatusCard[]>,

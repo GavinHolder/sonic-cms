@@ -5,10 +5,11 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireRole, handleApiError } from "@/lib/api-middleware";
-import { closeNotice, deleteNotice, noticePatchSchema, reopenNotice, setNoticeSchedule } from "@/lib/status-notices";
+import { requireRole } from "@/lib/api-middleware";
+import { closeNotice, deleteNotice, reopenNotice, setNoticeSchedule } from "@/lib/status-notices";
+import { noticePatchSchema } from "@/lib/status-notices-schemas";
 import { changeStatusNotices } from "@/lib/status-notices-server";
-import { noticeChangeResponse, readValidBody } from "@/lib/status-notices-http";
+import { noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 
 export const dynamic = "force-dynamic";
 
@@ -29,9 +30,10 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       if (patch.action === "reopen") return reopenNotice(notices, id);
       return setNoticeSchedule(notices, id, patch.scheduledStart, patch.scheduledEnd);
     });
-    return noticeChangeResponse(result);
+    const action = patch.action === "schedule" ? "edit_times" : patch.action;
+    return noticeChangeResponse(request, user, action, result);
   } catch (error) {
-    return handleApiError(error);
+    return noticeErrorResponse(error);
   }
 }
 
@@ -42,8 +44,8 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
 
     const { id } = await params;
     const result = await changeStatusNotices((notices) => deleteNotice(notices, id));
-    return noticeChangeResponse(result);
+    return noticeChangeResponse(request, user, "delete", result);
   } catch (error) {
-    return handleApiError(error);
+    return noticeErrorResponse(error);
   }
 }

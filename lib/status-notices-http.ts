@@ -1,27 +1,31 @@
 /**
  * Status notices — shared helpers for the API routes under /api/status-notices.
- * Server only. Keeps body reading, validation errors and "not found / limit"
- * answers identical across the routes.
+ * Server only. Keeps body reading, validation errors, "not found / limit"
+ * answers, store failures and the audit line identical across the routes.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import type { z } from "zod";
-import { errorResponse } from "@/lib/api-middleware";
-import type { NoticeChange } from "@/lib/status-notices";
+import { errorResponse, handleApiError } from "@/lib/api-middleware";
+import { auditLog } from "@/lib/audit-log";
+import type { JWTPayload } from "@/lib/auth";
+import { readCappedText } from "@/lib/capped-body";
+import { NoticeStoreError, type NoticeChange } from "@/lib/status-notices";
 
-/** Request bodies are small text forms; anything larger is refused before parsing. */
-const MAX_BODY_CHARS = 16 * 1024;
+/** Request bodies are small text forms; anything larger is refused before it is read. */
+export const MAX_BODY_BYTES = 16 * 1024;
 
 export type ParsedBody<T> = { ok: true; data: T } | { ok: false; response: NextResponse };
 
 /** Read and validate a JSON body. Every failure is a 400 with a plain message. */
 export async function readValidBody<S extends z.ZodType>(request: NextRequest, schema: S): Promise<ParsedBody<z.infer<S>>> {
+  // Refused on the declared Content-Length first, then by a capped streamed read.
+  const text = await readCappedText(request, MAX_BODY_BYTES, true).catch(() => null);
+  if (text === null) {
+    return { ok: false, response: errorResponse("VALIDATION_ERROR", "That is too much text.", 400) };
+  }
   let json: unknown;
   try {
-    const text = await request.text();
-    if (text.length > MAX_BODY_CHARS) {
-      return { ok: false, response: errorResponse("VALIDATION_ERROR", "That is too much text.", 400) };
-    }
     json = JSON.parse(text);
   } catch {
     return { ok: false, response: errorResponse("VALIDATION_ERROR", "The request could not be read.", 400) };
@@ -35,12 +39,36 @@ export async function readValidBody<S extends z.ZodType>(request: NextRequest, s
   return { ok: true, data: parsed.data };
 }
 
-/** Turn the result of a notice change into the API answer. */
-export function noticeChangeResponse(result: NoticeChange, successStatus = 200): NextResponse {
+export type NoticeAuditAction = "create" | "add_entry" | "edit_entry" | "edit_times" | "close" | "reopen" | "delete";
+
+/**
+ * Answer for a notice change. A successful change is recorded in the audit log
+ * (who, role, action, notice id; never the message text). The user is never
+ * part of the response.
+ */
+export async function noticeChangeResponse(
+  request: NextRequest,
+  user: JWTPayload,
+  action: NoticeAuditAction,
+  result: NoticeChange,
+  successStatus = 200,
+): Promise<NextResponse> {
   if (!result.ok) {
     return result.code === "NOT_FOUND"
       ? errorResponse("NOT_FOUND", result.message, 404)
       : errorResponse("VALIDATION_ERROR", result.message, 400, result.field);
   }
+  await auditLog(request, user, {
+    action,
+    resource: "status-notice",
+    resourceId: result.notice.id,
+    details: { role: user.role },
+  });
   return NextResponse.json({ success: true, data: result.notice }, { status: successStatus });
+}
+
+/** Catch-all for the routes: a store that cannot be read safely is a plain 500; the rest as usual. */
+export function noticeErrorResponse(error: unknown): NextResponse {
+  if (error instanceof NoticeStoreError) return errorResponse("STORE_UNREADABLE", error.message, 500);
+  return handleApiError(error);
 }

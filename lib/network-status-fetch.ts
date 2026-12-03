@@ -8,6 +8,8 @@
  */
 
 import { lookup } from "dns/promises";
+import { readCappedText } from "@/lib/capped-body";
+import { isBlockedIp } from "@/lib/safe-webhook";
 import { readNavbarConfig } from "@/lib/navbar-config-server";
 import { readStatusNotices } from "@/lib/status-notices-server";
 import { toPublicNotices } from "@/lib/status-notices";
@@ -30,28 +32,6 @@ interface CacheEntry { feedUrl: string; at: number; status: NetworkStatus }
 let cache: CacheEntry | null = null;
 let inFlight: { feedUrl: string; promise: Promise<NetworkStatus> } | null = null;
 
-/** Read at most MAX_BODY_BYTES of the body; null when it is larger or unreadable. */
-async function readCappedText(response: Response): Promise<string | null> {
-  const declared = Number(response.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_BODY_BYTES) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf-8");
-}
-
 /**
  * Fetch and sanitise the upstream feed.
  *
@@ -63,7 +43,8 @@ async function readCappedText(response: Response): Promise<string | null> {
  *
  * FAILURE MODES (every one returns state "unknown", never a false green):
  * - Address fails validation (not https, private/loopback/link-local IP, localhost).
- * - Host name resolves to a private address (checked before the request).
+ * - Host name resolves to a private address (checked before the request, with both
+ *   this feature's own check and the webhook guard's; either one blocks).
  *   Known gap: the request resolves the name again, so a hostile DNS server that
  *   changes its answer between the check and the request is not fully prevented.
  *   Mitigated by: Super Admin only setting, https only (the certificate must match
@@ -89,7 +70,7 @@ async function fetchUpstreamStatus(feedUrl: string): Promise<NetworkStatus> {
         controller.signal.addEventListener("abort", () => reject(new Error("Status feed lookup timed out")), { once: true });
       });
       const addresses = await Promise.race([lookup(host, { all: true }), timedOut]);
-      if (addresses.length === 0 || addresses.some((a) => isPrivateAddress(a.address))) {
+      if (addresses.length === 0 || addresses.some((a) => isBlockedIp(a.address) || isPrivateAddress(a.address))) {
         return unknownStatus(checkedAt);
       }
     }
@@ -104,7 +85,7 @@ async function fetchUpstreamStatus(feedUrl: string): Promise<NetworkStatus> {
     });
     if (!response.ok) return unknownStatus(checkedAt);
 
-    const text = await readCappedText(response);
+    const text = await readCappedText(response, MAX_BODY_BYTES);
     if (text === null) return unknownStatus(checkedAt);
     return sanitiseStatusFeed(JSON.parse(text), checkedAt);
   } catch {
@@ -147,14 +128,15 @@ async function getFeedStatus(feedUrlSetting: unknown): Promise<NetworkStatus> {
 /**
  * Current status for visitors: the cached feed combined with staff-written
  * notices and the admin-defined extra services (rules in lib/network-status.ts).
- * Never throws.
+ * Never throws. Pass `detail: true` for the status page; the default is the
+ * slim answer for the navbar button (state and services only).
  *
  * Only the feed is cached in memory. Notices are read from their file on every
  * call, so a notice that was just posted is never hidden by this cache and there
  * is nothing to invalidate; visitors see it once the 30s HTTP cache of the proxy
  * response has passed.
  */
-export async function getNetworkStatus(): Promise<NetworkStatusResult> {
+export async function getNetworkStatus(options: { detail?: boolean } = {}): Promise<NetworkStatusResult> {
   const config = await readNavbarConfig();
   if (config.statusEnabled !== true) {
     return { enabled: false, status: unknownStatus(new Date().toISOString()) };
@@ -162,9 +144,12 @@ export async function getNetworkStatus(): Promise<NetworkStatusResult> {
   const [feed, notices] = await Promise.all([getFeedStatus(config.statusFeedUrl), readStatusNotices()]);
   rememberFeedNames(config.statusFeedUrl, feed);
   const now = new Date().toISOString();
+  const full = mergeNoticesIntoStatus(feed, toPublicNotices(notices, now), now, config.statusExtraServices ?? []);
+  // Without `detail` (the navbar button's poll) only the states travel: they are
+  // already combined with the notices, so the lists themselves are left out.
   return {
     enabled: true,
-    status: mergeNoticesIntoStatus(feed, toPublicNotices(notices, now), now, config.statusExtraServices ?? []),
+    status: options.detail ? full : { ...full, notices: [], activeIncidents: [], recentIncidents: [] },
   };
 }
 
