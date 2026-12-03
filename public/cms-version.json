@@ -1,12 +1,12 @@
 {
-  "version": "1.82.0",
+  "version": "1.82.1",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
-    "features": [
-      "Telegram Status Bot plugin (off by default): linked staff can post, update and close network status notices from Telegram; setup wizard under Plugin Manager"
+    "features": [],
+    "bugfixes": [
+      "Telegram status bot: messages no longer fail after the connection has been idle"
     ],
-    "bugfixes": [],
     "breaking": []
   }
 }

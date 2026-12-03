@@ -13,7 +13,7 @@ function mockFetch(body: unknown, fail = false) {
   return calls;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("telegram client", () => {
   it("accepts only token-shaped values, so nothing else can reach the URL path", () => {
@@ -88,5 +88,60 @@ describe("telegram client", () => {
     calls = mockFetch({ ok: true, result: true });
     await answerCallbackQuery(TOKEN, "cb-1");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ callback_query_id: "cb-1" });
+  });
+});
+
+describe("telegram client: a dropped connection", () => {
+  const OK = { json: async () => ({ ok: true, result: {} }) } as Response;
+  const dropped = () => Object.assign(new TypeError(`fetch failed https://api.telegram.org/bot${TOKEN}/sendMessage`), { cause: { code: "ECONNRESET" } });
+  const named = (name: string) => Object.assign(new Error(`aborted https://api.telegram.org/bot${TOKEN}/sendMessage`), { name });
+
+  /** fetch answers with each step in turn: an Error is thrown, anything else is the response. */
+  function sequence(...steps: Array<Error | Response>) {
+    const fetchMock = vi.fn(async () => {
+      const step = steps[Math.min(fetchMock.mock.calls.length, steps.length) - 1];
+      if (step instanceof Error) throw step;
+      return step;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, log: vi.spyOn(console, "error").mockImplementation(() => undefined) };
+  }
+
+  it("sends the request once more when the connection drops, and succeeds", async () => {
+    const { fetchMock, log } = sequence(dropped(), OK);
+    await expect(sendMessage(TOKEN, 7, "hello")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("gives up after one retry, and logs one line with no token, URL or message", async () => {
+    const { fetchMock, log } = sequence(dropped(), dropped());
+    await expect(sendMessage(TOKEN, 7, "hello")).rejects.toMatchObject({ name: "TelegramError", kind: "unreachable", reason: "network" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]).toEqual(["[telegram] sendMessage failed: TypeError ECONNRESET"]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN.split(":")[1]);
+  });
+
+  it.each(["TimeoutError", "AbortError"])("%s is not sent again: the request may have been delivered", async (name) => {
+    const { fetchMock, log } = sequence(named(name), OK);
+    await expect(sendMessage(TOKEN, 7, "hello")).rejects.toMatchObject({ kind: "unreachable", reason: "timeout" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([[`[telegram] sendMessage failed: ${name}`]]);
+  });
+
+  it("an answer that is not JSON is not sent again", async () => {
+    const notJson = { json: async () => { throw new SyntaxError(`Unexpected token < in ${TOKEN}`); } } as unknown as Response;
+    const { fetchMock, log } = sequence(notJson, OK);
+    await expect(sendMessage(TOKEN, 7, "hello")).rejects.toMatchObject({ kind: "unreachable", reason: "malformed" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([["[telegram] sendMessage failed: SyntaxError"]]);
+  });
+
+  it("a hostile error name or code is never copied into the log", async () => {
+    const odd = Object.assign(new Error("x"), { name: `bot${TOKEN}`, cause: { code: `bot${TOKEN}` } });
+    const { log } = sequence(odd, odd);
+    await expect(sendMessage(TOKEN, 7, "hello")).rejects.toMatchObject({ kind: "unreachable" });
+    expect(log.mock.calls).toEqual([["[telegram] sendMessage failed: Error"]]);
   });
 });

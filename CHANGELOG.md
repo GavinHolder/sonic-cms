@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.82.1 — Telegram bot connection fix
+
+### Fixed
+- Telegram status bot: messages no longer fail after the connection has been idle. A request that gets no answer because the connection was dropped is sent once more; a request that timed out is not repeated.
+- When Telegram still cannot be reached, the server log now gets one short line naming the step that failed. It never contains the bot token.
+
+---
+
 ## [2026-12-03] v1.82.0 — Telegram status bot plugin
 
 ### Added

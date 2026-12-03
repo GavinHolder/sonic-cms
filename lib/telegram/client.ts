@@ -9,6 +9,13 @@
  *
  * FAILURE MODES:
  * - Telegram unreachable or slower than the timeout → TelegramError("unreachable").
+ * - The server keeps its connection to Telegram open between calls. After an idle
+ *   spell that connection can be dead, and the next request then fails before any
+ *   answer arrives. Such a request is sent once more on a fresh connection. A
+ *   timeout is never sent again (the first attempt may have been delivered), and
+ *   neither is an answer that arrived but could not be read.
+ * - Every final "unreachable" failure writes one line to the server log: the
+ *   method, the error's name and its low-level code. Never its message or the URL.
  * - Telegram answers ok:false → TelegramError with its error code and its
  *   description, with the token removed in case Telegram ever echoes it.
  * - A redirect is treated as a failure (redirect: "error"): the token must not
@@ -18,6 +25,8 @@
 
 const API_ORIGIN = "https://api.telegram.org";
 const TIMEOUT_MS = 8000;
+/** Pause before the one retry of a request that never got an answer. */
+const RETRY_DELAY_MS = 150;
 
 /** What a real token looks like: the bot's numeric id, a colon, then a URL-safe secret. */
 const TOKEN_SHAPE = /^\d{5,15}:[A-Za-z0-9_-]{30,80}$/;
@@ -28,15 +37,21 @@ export function isBotTokenShape(value: unknown): value is string {
 
 export type TelegramErrorKind = "token" | "unreachable" | "api";
 
+/** Why an "unreachable" error happened: no connection, no answer in time, or an answer that was not JSON. */
+export type TelegramUnreachableReason = "network" | "timeout" | "malformed";
+
 export class TelegramError extends Error {
   readonly kind: TelegramErrorKind;
   /** Telegram's own error code (401, 403, 429...) when it answered; null otherwise. */
   readonly code: number | null;
-  constructor(kind: TelegramErrorKind, message: string, code: number | null = null) {
+  /** Set only on kind "unreachable". For the server's own use; people see the same words for all three. */
+  readonly reason: TelegramUnreachableReason | null;
+  constructor(kind: TelegramErrorKind, message: string, code: number | null = null, reason: TelegramUnreachableReason | null = null) {
     super(message);
     this.name = "TelegramError";
     this.kind = kind;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -60,11 +75,25 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 }
 
+const isTimeout = (error: unknown) => error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+
+/**
+ * Give up on a call that got no usable answer. Writes ONE line to the server log.
+ * The underlying error's message can carry the request URL (and so the token), so
+ * only its name and its low-level code (for example ECONNRESET) are ever written.
+ */
+function unreachable(method: string, error: unknown, reason: TelegramUnreachableReason): TelegramError {
+  const name = error instanceof Error ? error.name : "Error";
+  const cause = error instanceof Error ? record(error.cause).code : undefined;
+  const code = typeof cause === "string" && /^[A-Z0-9_]{1,40}$/.test(cause) ? ` ${cause}` : "";
+  console.error(`[telegram] ${method} failed: ${/^[A-Za-z]{1,40}$/.test(name) ? name : "Error"}${code}`);
+  return new TelegramError("unreachable", "Telegram could not be reached.", null, reason);
+}
+
 async function call(token: string, method: string, params: Record<string, unknown>): Promise<unknown> {
   if (!isBotTokenShape(token)) throw new TelegramError("token", "Malformed bot token.");
-  let body: Record<string, unknown>;
-  try {
-    const res = await fetch(`${API_ORIGIN}/bot${token}/${method}`, {
+  const send = () =>
+    fetch(`${API_ORIGIN}/bot${token}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(params),
@@ -72,10 +101,28 @@ async function call(token: string, method: string, params: Record<string, unknow
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+
+  let res: Response;
+  try {
+    res = await send();
+  } catch (first) {
+    // No answer at all. A timeout is not sent again: the request may have been delivered.
+    if (isTimeout(first)) throw unreachable(method, first, "timeout");
+    // Most often a kept-open connection that died while idle: once more, on a fresh request.
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    try {
+      res = await send();
+    } catch (second) {
+      throw unreachable(method, second, isTimeout(second) ? "timeout" : "network");
+    }
+  }
+
+  let body: Record<string, unknown>;
+  try {
     body = record(await res.json());
-  } catch {
-    // The underlying error can carry the request URL (and so the token): it is dropped, not logged.
-    throw new TelegramError("unreachable", "Telegram could not be reached.");
+  } catch (error) {
+    // An answer arrived but was not JSON: Telegram received the request, so it is never sent again.
+    throw unreachable(method, error, "malformed");
   }
   if (body.ok !== true) {
     const description = typeof body.description === "string" ? body.description : "The request was refused.";
