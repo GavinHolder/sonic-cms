@@ -1,11 +1,11 @@
 {
-  "version": "1.80.1",
+  "version": "1.80.2",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
     "features": [],
     "bugfixes": [
-      "Network status page: content no longer slides up behind the navbar when the page loads or scrolls"
+      "Network status page: tabs no longer overlap on phones"
     ],
     "breaking": []
   }

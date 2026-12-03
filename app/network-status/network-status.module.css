@@ -336,6 +336,22 @@
   .heading { font-size: 24px; }
 }
 
+/* Phones: the label sits above its count so three tabs fit side by side. */
+@media (max-width: 520px) {
+  .tab {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 58px;
+    padding: 6px 4px;
+    font-size: 13px;
+  }
+  .count { margin-left: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tab,
   .service { transition: none; }

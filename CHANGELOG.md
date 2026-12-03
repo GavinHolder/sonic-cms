@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.80.2 — Status page tabs on phones
+
+### Fixed
+- Network status page: on phones the three tabs (Outages, Maintenance, Resolved) ran into each other. Below 520px each tab now shows its label above its count, so all three fit side by side.
+
+---
+
 ## [2026-12-03] v1.80.1 — Status page navbar fix
 
 ### Fixed
