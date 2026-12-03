@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.81.0 — Telegram status bot plugin
+
+### Added
+- New optional plugin, "Telegram Status Bot" (off by default). Switch it on in the Plugin Manager, then press "Set up" on its card.
+- Setup wizard (super administrators only): create a bot with BotFather, connect it, link your Telegram account with a one-time 8-digit code, send a test message.
+- In Telegram, linked people can see open notices, add an update, mark a notice resolved or maintenance completed, change a maintenance end time, and post a new issue step by step. Every step has Back and Cancel.
+- Status panel after setup: connection health, linked people (up to 10) with Remove, link another person, test message, timezone, replace token, disconnect.
+
+### Security
+- The bot token and webhook secret are stored encrypted and are never shown again or sent to a browser. Saving is refused if the server has no encryption key.
+- Only linked private chats can read or change anything. Everyone else, and every group chat, gets one short refusal.
+- Every change made from Telegram is recorded in the audit log with the Telegram account that made it.
+
+### Notes
+- The bot uses the same rules and the same save functions as the Network Status Updates admin screen (now shared in `lib/status-notices-actions.ts`).
+- With the plugin switched off the bot does nothing, even if Telegram keeps calling.
+- No database schema change.
+
+---
+
 ## [2026-12-03] v1.80.1 — Status page navbar fix
 
 ### Fixed
