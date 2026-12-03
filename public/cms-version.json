@@ -1,12 +1,13 @@
 {
-  "version": "1.83.0",
+  "version": "1.83.1",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
-    "features": [
-      "Network status: updates now show under their incident with an UPDATE badge and time, on the status page, in the admin list and in the Telegram bot"
+    "features": [],
+    "bugfixes": [
+      "Navbar section links now work from every page: away from the home page they open the home page at that section",
+      "Product-type background images now apply on desktop only, so they no longer sit behind the product tabs on phones and tablets"
     ],
-    "bugfixes": [],
     "breaking": []
   }
 }
