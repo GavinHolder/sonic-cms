@@ -19,6 +19,27 @@ describe('resolveBgPositionCss', () => {
   })
 })
 
+describe('resolveBgOverrideForBreakpoint (template background override is desktop-only)', () => {
+  const url = '/uploads/product-type-bg.jpg'
+  it('desktop honours the override', () => {
+    expect(RR.resolveBgOverrideForBreakpoint(url, 'desktop')).toBe(url)
+  })
+  it('tablet and mobile ignore it (null = the section keeps its own background)', () => {
+    expect(RR.resolveBgOverrideForBreakpoint(url, 'tablet')).toBeNull()
+    expect(RR.resolveBgOverrideForBreakpoint(url, 'mobile')).toBeNull()
+  })
+  it('no override, empty string, non-string or unknown breakpoint -> null', () => {
+    for (const b of ['desktop', 'tablet', 'mobile']) {
+      expect(RR.resolveBgOverrideForBreakpoint(null, b)).toBeNull()
+      expect(RR.resolveBgOverrideForBreakpoint(undefined, b)).toBeNull()
+      expect(RR.resolveBgOverrideForBreakpoint('', b)).toBeNull()
+      expect(RR.resolveBgOverrideForBreakpoint(42, b)).toBeNull()
+    }
+    expect(RR.resolveBgOverrideForBreakpoint(url, undefined)).toBeNull()
+    expect(RR.resolveBgOverrideForBreakpoint(url, 'widescreen')).toBeNull()
+  })
+})
+
 describe('resolveBackgroundPosForBreakpoint (per-breakpoint section background, #209)', () => {
   // sonic-cms: the resolved point always carries `zoom` (Reposition Background Phase 2); null = no zoom.
   const bp = { desktop: { x: 22, y: 39 }, tablet: { x: 60, y: 10 }, mobile: null }
