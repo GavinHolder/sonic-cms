@@ -1038,8 +1038,12 @@ export default function FlexibleSectionRenderer({ section }: FlexibleSectionRend
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    // The website notice bar showing/hiding changes --navbar-height on <html>, which moves
+    // the header down/up (wrapper padding-top) without resizing it — re-measure on that too.
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(measure);
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     measure();
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); mo?.disconnect(); };
   }, [sectionHeading, sectionSubheading, sectionEyebrow]);
   const freePlateHeaderOffset = freePlateActive && contentMode !== "multi" && !!sectionHeading ? headerH : 0;
 
@@ -2292,17 +2296,29 @@ function DesignerBlocksRenderer({
   useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    // --navbar-height is a calc() (navbar + website notice bar offset), which parseFloat
+    // cannot read off the custom property. A hidden probe sized with the variable lets the
+    // browser resolve it to px — the exact number every CSS `var(--navbar-height)` gets.
     const readNavH = () => {
-      if (typeof document === "undefined") return;
-      const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--navbar-height"));
+      if (typeof document === "undefined" || !document.body) return;
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:0;height:var(--navbar-height, 100px)";
+      document.body.appendChild(probe);
+      const v = probe.offsetHeight;
+      probe.remove();
+      // Same value → React bails out, so re-reading on every <html> style change is free.
       if (isFinite(v) && v > 0) setNavH(v);
     };
     const ro = new ResizeObserver(() => { setStageW(el.clientWidth); setStageH(el.clientHeight); readNavH(); });
     ro.observe(el);
+    // The notice bar appearing/disappearing (and the navbar style loading) only changes
+    // <html>'s inline style — nothing resizes the stage — so re-read on that too.
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(readNavH);
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     setStageW(el.clientWidth);
     setStageH(el.clientHeight);
     readNavH();
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); mo?.disconnect(); };
   }, []);
   // Mount gate — the free-mode mobile reflow (screenW < 768) must only apply AFTER
   // hydration, otherwise SSR (which has no window) and the first client paint disagree

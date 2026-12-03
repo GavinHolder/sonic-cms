@@ -125,6 +125,35 @@ describe('computeStageFit navGuide/navCover (Fix A — navbar-guide-drift)', () 
   })
 
   /**
+   * Website notice bar showing: the navbar sits BELOW the bar, so its real bottom edge is
+   * navbar (100) + bar (63) = 163px down. Hand-computed, independent of the implementation:
+   *   desktop 1440x900 canvas in a 1920x950 box: natural scale = min(1.3333, 1.0556) = 1.0556
+   *     scale = floor(((950-163)/(900-100)) * 1e4) / 1e4 = 0.9837
+   *     contentTop = 163 - 100*0.9837 = 64.63 ; bottom = 64.63 + 900*0.9837 = 949.96
+   *   mobile 375x900 canvas in a 375x720 box (maxScale 1.15): natural scale = min(1, 0.8) = 0.8
+   *     scale = floor(((720-163)/800) * 1e4) / 1e4 = 0.6962
+   *     contentTop = 163 - 69.62 = 93.38 ; bottom = 93.38 + 626.58 = 719.96
+   */
+  it('a larger cover (navbar + notice bar = 163px) shrinks the stage further, never grows it, and stays inside the box', () => {
+    const desktop = { cw: 1440, ch: 900, vw: 1920, vh: 950, mode: 'single' as const, breakpoint: 'desktop' as const }
+    const mobile = { cw: 375, ch: 900, vw: 375, vh: 720, mode: 'single' as const, breakpoint: 'mobile' as const, maxScale: 1.15 }
+    const expected = [
+      { opts: desktop, scale: 0.9837, contentTop: 64.63, bottom: 949.96 },
+      { opts: mobile, scale: 0.6962, contentTop: 93.38, bottom: 719.96 },
+    ]
+    for (const { opts, scale, contentTop, bottom } of expected) {
+      const navbarOnly = R.computeStageFit({ ...opts, navGuide: 100, navCover: 100 })
+      const withBar = R.computeStageFit({ ...opts, navGuide: 100, navCover: 163 })
+      expect(withBar.scale).toBeCloseTo(scale, 4)
+      expect(withBar.contentTop).toBeCloseTo(contentTop, 2)
+      expect(withBar.contentTop + opts.ch * withBar.scale).toBeCloseTo(bottom, 2)
+      expect(withBar.scale).toBeLessThanOrEqual(navbarOnly.scale) // more cover never grows the stage
+      expect(withBar.contentTop + 100 * withBar.scale).toBeCloseTo(163, 6) // guide on the navbar's real bottom edge
+      expect(withBar.contentTop + opts.ch * withBar.scale).toBeLessThanOrEqual(opts.vh + 1e-6) // inside the fixed box
+    }
+  })
+
+  /**
    * HIGH #1 (continued): an INDEPENDENT proof that the shrink uses the LARGEST valid scale, not
    * merely "a" valid one. A mutation that over-shrinks (e.g. the 0.8-factor mutation above) still
    * satisfies "guide lands on navCover" and "bottom <= vh" (both trivially/weakly true regardless

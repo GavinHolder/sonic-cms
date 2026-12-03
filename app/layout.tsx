@@ -157,7 +157,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      style={{ "--navbar-height": `${navbarHeight}px`, height: "100%" } as React.CSSProperties}
+      style={{ "--navbar-height": `calc(${navbarHeight}px + var(--site-notice-offset, 0px))`, height: "100%" } as React.CSSProperties}
     >
       <head>
         {/* Theme flash prevention — reads localStorage before first paint to set data-theme.

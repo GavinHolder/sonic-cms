@@ -178,7 +178,9 @@ export default function Navbar() {
   // value set on <html> until we know the real style (prevents 140→100→140 flash).
   useEffect(() => {
     if (!navbarStyleLoaded) return;
-    document.documentElement.style.setProperty("--navbar-height", `${navbarHeight}px`);
+    // Includes the website notice bar's height while it is showing (0px otherwise): the
+    // navbar sits below the bar, so the room to reserve at the top of the page is both.
+    document.documentElement.style.setProperty("--navbar-height", `calc(${navbarHeight}px + var(--site-notice-offset, 0px))`);
   }, [navbarHeight, navbarStyleLoaded]);
 
   // Lock body scroll while the mobile drawer is open so the page behind doesn't scroll. (#73)
