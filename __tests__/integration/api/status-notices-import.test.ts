@@ -13,6 +13,7 @@ vi.mock('@/lib/prisma', async () => {
 import { fakeDb, resetNoticeMemory } from '../../helpers/fake-status-db'
 import { bootLegacyImport, ensureLegacyImport, planLegacyImport } from '@/lib/status-notices-import'
 import { applyNoticeOp, readStatusNotices } from '@/lib/status-notices-server'
+import { noticeState } from '@/lib/status-notices-state'
 
 const T = (minute: number) => `2026-12-03T09:${String(minute).padStart(2, '0')}:00.000Z`
 const STORE_ERROR = { name: 'NoticeStoreError' }
@@ -50,8 +51,9 @@ beforeEach(() => {
   resetNoticeMemory()
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
+  await noticeState().saving // the last good copy is written to disk in the background
   vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })
 })
@@ -72,7 +74,9 @@ describe('legacy import — first run', () => {
     expect(fakeDb.entriesOf('b').map((e) => [e.id, e.seq, e.closing])).toEqual([['e1', 0, false], ['e2', 1, true]])
 
     expect(readFileSync(file, 'utf-8')).toBe(bytes)
-    expect(readdirSync(path.dirname(file))).toEqual(['status-notices.json'])
+    // The only other file is the last good copy of what the database now holds.
+    await noticeState().saving
+    expect(readdirSync(path.dirname(file)).sort()).toEqual(['status-notices.json', 'status-notices.lastgood.json'])
   })
 
   it('runs in one transaction under the advisory lock', async () => {
@@ -239,6 +243,9 @@ describe('legacy import — running again', () => {
     restart()
     const marker = await ensureLegacyImport()
     expect(marker).toMatchObject({ sha: sha(bytes), notices: 1, entries: 2, conflicts: 2 })
+    expect(vi.mocked(console.warn)).toHaveBeenCalledWith(
+      '[status-notices] 2 notice(s) changed in the legacy file were NOT applied — review status_notice_import_conflicts',
+    )
 
     const shown = await readStatusNotices()
     expect(shown.map((n) => n.id)).toEqual(['new', 'b', 'a'])

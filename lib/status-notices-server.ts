@@ -25,50 +25,74 @@
  * 5. Display order is `ord` descending (newest first), never a timestamp.
  *
  * READS (readStatusNotices) never throw:
- * - Before the import marker exists → the legacy file, read-only (cutover window).
- * - Otherwise every open notice plus the newest 200 resolved ones, through the
- *   same lenient reader the file store used; cached for 15 s; one query at a time.
+ * - Before the import marker has been seen (the import has not answered yet, or
+ *   the database is down at start) → the last good copy saved on disk
+ *   (lib/status-notices-lastgood.ts); only when there is none — the first
+ *   cutover — the legacy file, read-only; then nothing.
+ * - Otherwise every open notice plus the newest 200 resolved ones, read as ONE
+ *   snapshot (a repeatable-read transaction), through the same lenient reader
+ *   the file store used; cached for 15 s; one query at a time.
+ *
+ * WAITING ON THE IMPORT (only before the marker has been seen):
+ * - A read with a saved last good copy waits 250 ms: it already has a true list
+ *   to show, so there is nothing to gain from holding the visitor.
+ * - A read with none waits the full 2 s. That is the first boot and the first
+ *   cutover, where the only other answers are the legacy file or an empty list,
+ *   and the import is normally a moment from finishing. Once the import has
+ *   failed it rejects at once for 30 s, so this is not paid on every request.
+ * - A write waits 5 s, then throws NoticeStoreError.
  *
  * FAILURE MODES:
  * - Database down, hung (2 s limit) or tables missing on a read → the last good
  *   copy is served, with no time limit: no write can succeed meanwhile, so it is
- *   still the truth. An empty list only when this process never read the database.
+ *   still the truth. It is then served from memory for the 15 s cache time, so
+ *   the following requests do not each wait 2 s. After a restart the copy comes
+ *   from disk. An empty list only when neither exists.
  * - Database fails after a write → the last good copy already holds that write
- *   (it is patched on commit), so a resolved outage is not shown as open.
+ *   (it is patched on commit, in memory and on disk), so a resolved outage is
+ *   not shown as open.
  * - Any failure inside a write → the transaction rolls back and NoticeStoreError
  *   is thrown (the routes answer 500); nothing is half-saved.
- * - The legacy import has not finished → writes throw NoticeStoreError.
+ * - The legacy import has not finished within 5 s → writes throw NoticeStoreError.
  */
 
 import { randomUUID } from "crypto";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { MAX_NOTICES, NoticeStoreError, capNotices, type Notice, type NoticeChange } from "@/lib/status-notices";
 import { runNoticeOp, type NoticeActor, type NoticeOp } from "@/lib/status-notices-ops";
 import { entryRowData, noticeFromRowStrict, noticeRowData, noticesFromRows } from "@/lib/status-notices-rows";
 import { ensureLegacyImport } from "@/lib/status-notices-import";
 import { readLegacyFileLenient } from "@/lib/status-notices-legacy";
+import { readLastGoodFile, saveLastGood } from "@/lib/status-notices-lastgood";
 import { NOTICE_STORE_LOCK, noticeState, settleWithin } from "@/lib/status-notices-state";
 
 export type { NoticeActor, NoticeOp } from "@/lib/status-notices-ops";
 
 export const READ_CACHE_MS = 15_000;
 export const READ_TIMEOUT_MS = 2_000;
+/** How long a read that already has a saved last good copy waits on the import. */
+export const IMPORT_WAIT_READ_MS = 250;
+/** How long a write waits on the import before it fails. */
+export const IMPORT_WAIT_WRITE_MS = 5_000;
 const LOG_EVERY_MS = 60_000;
 const LIVE = { deletedAt: null } as const;
 const TIMED_OUT = Symbol("timed out");
+const NOT_READY = Symbol("import not ready");
 
 // ── Reads ───────────────────────────────────────────────────────────────────
 
 /** Every open notice plus the newest MAX_NOTICES resolved ones, newest first. */
 async function queryNotices(): Promise<Notice[]> {
-  const [open, resolved] = await Promise.all([
-    prisma.statusNotice.findMany({ where: { ...LIVE, status: { not: "resolved" } }, include: { entries: true }, orderBy: { ord: "desc" } }),
-    prisma.statusNotice.findMany({ where: { ...LIVE, status: "resolved" }, include: { entries: true }, orderBy: { ord: "desc" }, take: MAX_NOTICES }),
-  ]);
-  // Two queries are two snapshots: a notice closed in between could be in both.
-  const byId = new Map([...open, ...resolved].map((row) => [row.id, row]));
-  const rows = [...byId.values()].sort((a, b) => (a.ord < b.ord ? 1 : a.ord > b.ord ? -1 : 0));
+  // One snapshot for both queries, so a notice closed in between is in exactly one of them.
+  const [open, resolved] = await prisma.$transaction(
+    [
+      prisma.statusNotice.findMany({ where: { ...LIVE, status: { not: "resolved" } }, include: { entries: true }, orderBy: { ord: "desc" } }),
+      prisma.statusNotice.findMany({ where: { ...LIVE, status: "resolved" }, include: { entries: true }, orderBy: { ord: "desc" }, take: MAX_NOTICES }),
+    ],
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+  const rows = [...open, ...resolved].sort((a, b) => (a.ord < b.ord ? 1 : a.ord > b.ord ? -1 : 0));
   return noticesFromRows(rows);
 }
 
@@ -82,6 +106,7 @@ function sharedQuery(): Promise<Notice[]> {
       if (state.writes === writesAtStart) {
         state.cache = { at: Date.now(), notices };
         state.lastGood = notices;
+        void saveLastGood(notices);
       }
       return notices;
     })
@@ -103,11 +128,15 @@ function logReadFailure(reason: unknown): void {
 export async function readStatusNotices(): Promise<Notice[]> {
   const state = noticeState();
   if (!state.markerSeen) {
-    // Normally settled at boot. Otherwise give the import a moment, then show the file rather than nothing.
-    await settleWithin(ensureLegacyImport(), READ_TIMEOUT_MS, null);
-    if (!state.markerSeen) return readLegacyFileLenient();
+    // Normally settled at boot. Otherwise give the import a moment (see WAITING ON THE IMPORT).
+    const saved = await readLastGoodFile();
+    await settleWithin(ensureLegacyImport(), saved ? IMPORT_WAIT_READ_MS : READ_TIMEOUT_MS, null);
+    // The legacy file only when nothing newer was ever saved: it is frozen at cutover.
+    if (!state.markerSeen) return saved ?? readLegacyFileLenient();
   }
-  if (state.cache && Date.now() - state.cache.at < READ_CACHE_MS) return state.cache.notices;
+  const fresh = () => (state.cache && Date.now() - state.cache.at < READ_CACHE_MS ? state.cache.notices : null);
+  const cached = fresh();
+  if (cached) return cached;
 
   let failure: unknown = TIMED_OUT;
   const query = sharedQuery().catch((error: unknown) => {
@@ -117,7 +146,15 @@ export async function readStatusNotices(): Promise<Notice[]> {
   const result = await settleWithin(query, READ_TIMEOUT_MS, TIMED_OUT);
   if (result !== TIMED_OUT) return result as Notice[];
   logReadFailure(failure === TIMED_OUT ? "no answer within 2 seconds" : failure);
-  return state.lastGood ?? [];
+  // After a restart nothing is in memory yet: the copy saved on disk is the last truth known.
+  state.lastGood ??= await readLastGoodFile();
+  if (state.lastGood === null) return [];
+  // Serve it from memory for the cache time, so each request does not wait on the database again.
+  // (The read still running replaces this if it answers; a write patches it.)
+  const answered = fresh();
+  if (answered) return answered;
+  state.cache = { at: Date.now(), notices: state.lastGood };
+  return state.lastGood;
 }
 
 // ── Writes ──────────────────────────────────────────────────────────────────
@@ -210,7 +247,10 @@ function rememberChange(op: NoticeOp, notice: Notice): void {
     const next = apply(state.cache.notices);
     state.cache = next ? { at: state.cache.at, notices: next } : null;
   }
-  if (state.lastGood) state.lastGood = apply(state.lastGood) ?? state.lastGood;
+  if (state.lastGood) {
+    state.lastGood = apply(state.lastGood) ?? state.lastGood;
+    void saveLastGood(state.lastGood);
+  }
 }
 
 /**
@@ -224,12 +264,14 @@ function rememberChange(op: NoticeOp, notice: Notice): void {
  * `actor` is who is signed in (or the linked Telegram chat), never request data.
  */
 export async function applyNoticeOp(op: NoticeOp, actor: NoticeActor): Promise<NoticeChange> {
-  await ensureLegacyImport();
-  const now = new Date();
+  // An import that hangs must not hold a write (and the person waiting on it) for ever.
+  if ((await settleWithin(ensureLegacyImport(), IMPORT_WAIT_WRITE_MS, NOT_READY)) === NOT_READY) throw new NoticeStoreError();
   let result: NoticeChange;
   try {
     result = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${NOTICE_STORE_LOCK}::bigint)`;
+      // Taken once the lock is held: a change that waited for another writer is timed after it, not before.
+      const now = new Date();
       const id = opNoticeId(op);
       const before = id === null ? null : await tx.statusNotice.findFirst({ where: { id, ...LIVE }, include: { entries: true } });
       if (op.kind === "create" && (await tx.statusNotice.count({ where: { ...LIVE, status: { not: "resolved" } } })) >= MAX_NOTICES) {

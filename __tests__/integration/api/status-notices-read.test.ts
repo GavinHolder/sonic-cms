@@ -12,6 +12,7 @@ vi.mock('@/lib/prisma', async () => {
 import { fakeDb, resetNoticeMemory } from '../../helpers/fake-status-db'
 import { applyNoticeOp, readStatusNotices } from '@/lib/status-notices-server'
 import { ensureLegacyImport } from '@/lib/status-notices-import'
+import { noticeState } from '@/lib/status-notices-state'
 
 const INPUT: CreateNoticeInput = { category: 'outage', kind: 'full', services: ['Fibre'], area: '', text: 'Fibre is down.', scheduledStart: null, scheduledEnd: null }
 const DOWN = new Error('database unreachable')
@@ -44,8 +45,9 @@ beforeEach(() => {
   resetNoticeMemory()
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
+  await noticeState().saving // the last good copy is written to disk in the background
   vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })
 })
@@ -215,9 +217,12 @@ describe('reading notices — before the import marker exists (cutover window)',
 
   it('an import that hangs holds a read for 2 seconds at most, then the file is served', async () => {
     seedLegacyFile([legacy('n1')])
-    vi.useFakeTimers()
+    const realSetTimeout = setTimeout
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     vi.spyOn(fakeDb.client.systemSettings, 'findUnique').mockImplementation(() => new Promise<null>(() => undefined))
     const pending = readStatusNotices()
+    // The read first looks on disk for a saved last good copy (real file access), then starts its 2 seconds.
+    await new Promise<void>((resolve) => realSetTimeout(resolve, 60))
     await vi.advanceTimersByTimeAsync(2_100)
     expect((await pending).map((n) => n.id)).toEqual(['n1'])
   })

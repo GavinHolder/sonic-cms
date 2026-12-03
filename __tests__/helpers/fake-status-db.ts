@@ -46,6 +46,8 @@ class FakeDb {
   raw: Array<{ sql: string; values: unknown[] }> = []
   /** Options of every $transaction call. */
   transactions: Array<Record<string, unknown> | undefined> = []
+  /** Options of every batch-form $transaction([...]) call (the reads). */
+  batches: Array<Record<string, unknown> | undefined> = []
   /** Every model call as "model.method", in order. */
   calls: string[] = []
   /** Return an error to make that call fail (for example a missing table). */
@@ -57,6 +59,7 @@ class FakeDb {
     this.state = emptyState()
     this.raw = []
     this.transactions = []
+    this.batches = []
     this.calls = []
     this.failOn = null
     this.hold = null
@@ -96,7 +99,15 @@ class FakeDb {
       this.raw.push({ sql: strings.join('?'), values })
       return 1
     },
-    $transaction: async <T>(run: (tx: FakeDb['client']) => Promise<T>, options?: Record<string, unknown>): Promise<T> => {
+    $transaction: async <T>(run: ((tx: FakeDb['client']) => Promise<T>) | Array<Promise<unknown>>, options?: Record<string, unknown>): Promise<T> => {
+      if (Array.isArray(run)) {
+        // The batch form (one snapshot for several reads): recorded apart from the write transactions.
+        const all = Promise.all(run)
+        all.catch(() => undefined)
+        this.calls.push('$transaction.batch')
+        this.batches.push(options)
+        return (await all) as T
+      }
       await this.enter('$transaction')
       this.transactions.push(options)
       const before = structuredClone(this.state)

@@ -20,6 +20,7 @@ vi.mock('@/lib/audit-log', () => ({ auditLog: vi.fn(async () => undefined) }))
 
 import { fakeDb, resetNoticeMemory } from '../../helpers/fake-status-db'
 import { applyNoticeOp, readStatusNotices } from '@/lib/status-notices-server'
+import { noticeState } from '@/lib/status-notices-state'
 import { ensureLegacyImport } from '@/lib/status-notices-import'
 import { POST as createPOST } from '@/app/api/status-notices/route'
 import { DELETE as noticeDELETE } from '@/app/api/status-notices/[id]/route'
@@ -59,7 +60,8 @@ beforeEach(() => {
   resetNoticeMemory()
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await noticeState().saving // the last good copy is written to disk in the background
   vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })
 })

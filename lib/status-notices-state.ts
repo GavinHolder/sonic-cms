@@ -33,6 +33,12 @@ export interface NoticeStoreState {
   importFailedAt: number | null;
   /** When a failing read was last logged (at most one line a minute). */
   lastLogAt: number;
+  /** The last good copy as this process last wrote it to disk (lib/status-notices-lastgood.ts), or null. */
+  savedJson: string | null;
+  /** The write of the last good copy in progress; the next one runs after it. Never rejects. */
+  saving: Promise<void>;
+  /** When a failed write of the last good copy was last logged. */
+  saveLogAt: number;
 }
 
 type Holder = { __statusNotices?: NoticeStoreState };
@@ -49,6 +55,9 @@ export function noticeState(): NoticeStoreState {
     importPromise: null,
     importFailedAt: null,
     lastLogAt: 0,
+    savedJson: null,
+    saving: Promise.resolve(),
+    saveLogAt: 0,
   };
   return holder.__statusNotices;
 }

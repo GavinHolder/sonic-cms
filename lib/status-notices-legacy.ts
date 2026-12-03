@@ -4,9 +4,12 @@
  * Notices used to live in this file. They now live in the database; this module
  * only reads the file, for two purposes:
  * 1. the one-off import into the database (lib/status-notices-import.ts), and
- * 2. the cutover fallback: until the import marker exists, public reads show the
- *    file, so a failed or missing migration can never make the status page say
- *    "no outages" while one is open. TRANSITIONAL: removed once the cutover is settled.
+ * 2. the cutover fallback: until the import marker exists AND while no last good
+ *    copy has been saved yet (lib/status-notices-lastgood.ts), public reads show
+ *    the file, so a failed or missing migration can never make the status page say
+ *    "no outages" while one is open. Once a last good copy exists the file is never
+ *    shown again: it is frozen at cutover and would be stale.
+ *    TRANSITIONAL: removed once the cutover is settled.
  *
  * INVARIANT: nothing here (or anywhere else) writes, renames or deletes the file.
  * It stays as it was at cutover, as a frozen copy.

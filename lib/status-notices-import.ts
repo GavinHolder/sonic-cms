@@ -24,9 +24,12 @@
  *
  * FAILURE MODES:
  * - Database down, tables missing, lock or transaction timeout → the transaction
- *   rolls back, no marker is written, NoticeStoreError is thrown. Reads keep
- *   showing the file, writes answer 500, and the next call after 30 s tries again.
- * - File unreadable for a reason other than "missing" (permissions) → same.
+ *   rolls back, no marker is written, NoticeStoreError is thrown. Reads show the
+ *   last good copy saved on disk, or the file when there is none yet (first
+ *   cutover); writes answer 500, and the next call after 30 s tries again.
+ * - File unreadable for a reason other than "missing" (permissions) → same, while
+ *   no marker exists. Once a marker exists it is logged and the finished import
+ *   stands: the marker is read BEFORE the file, so the database stays the truth.
  * - File damaged (not JSON, not a list) → nothing is imported, the marker records
  *   `unreadable`, and it is logged. The file is left for a person to repair; a
  *   repaired file has a new hash and is imported on the next boot.
@@ -245,10 +248,19 @@ async function importInTransaction(tx: Prisma.TransactionClient, plan: ImportPla
 
 async function runLegacyImport(): Promise<ImportMarker> {
   const state = noticeState();
-  const plan = planLegacyImport(await readLegacyFileBytes());
-
+  // The marker first: once it has been seen the database is the truth, whatever happens to the file.
   const seen = readMarker((await prisma.systemSettings.findUnique({ where: { key: IMPORT_MARKER_KEY } }))?.value);
   if (seen) state.markerSeen = true;
+
+  let bytes: Buffer | null;
+  try {
+    bytes = await readLegacyFileBytes();
+  } catch (error) {
+    if (!seen) throw error;
+    console.error("[status-notices] The legacy notices file could not be read; the import already made stands:", error);
+    return seen;
+  }
+  const plan = planLegacyImport(bytes);
   if (seen?.sha === plan.sha) return seen;
 
   if (plan.unreadable) console.error("[status-notices] The legacy notices file is not a list of notices; nothing was imported from it.");
@@ -264,6 +276,12 @@ async function runLegacyImport(): Promise<ImportMarker> {
     console.warn(
       `[status-notices] Legacy import: ${marker.notices} notice(s) and ${marker.entries} entr(ies) added, ` +
       `${marker.conflicts} conflict(s) recorded, ${marker.normalised.length} value(s) normalised.`,
+    );
+  }
+  if (marker.conflicts > 0) {
+    console.warn(
+      `[status-notices] ${marker.conflicts} notice(s) changed in the legacy file were NOT applied — ` +
+      "review status_notice_import_conflicts",
     );
   }
   return marker;
