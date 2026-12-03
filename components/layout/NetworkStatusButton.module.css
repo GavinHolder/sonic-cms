@@ -99,6 +99,39 @@
   .round { width: 34px; }
 }
 
+/* ── Logo placement on phones, ONLY while the status button is shown ──────────
+   Navbar.tsx adds .logoDock (+ one per-style class) to its logo wrapper only when
+   the button is enabled, so with the feature off none of this exists in the DOM.
+
+   At the top of a hero page the navbar centres the logo (inline position:absolute;
+   left:50%). On phones that centre is where the status button sits, so below 480px
+   the logo takes the same left position it already has once scrolled.
+   !important is required: the centring is an inline style.
+
+   Room left for the logo = viewport - 48px (navbar side padding) - 28px (menu button)
+   - 16px (gap) - button width - 12px (breathing room). The logo image is capped to
+   that so it scales down in proportion (object-fit: contain) instead of pushing the
+   buttons off the bar. Each cap is only applied where it is below the navbar's own
+   160px logo limit, so it can never make a logo larger than it is today. */
+.logoDockTag { --ns-button-room: 190px; }   /* ~86px tag  + 104px */
+.logoDockIcon { --ns-button-room: 138px; }  /*  34px icon + 104px */
+
+@media (max-width: 479.98px) {
+  .logoDock {
+    position: relative !important;
+    left: 0 !important;
+    transform: none !important;
+  }
+  /* Pill is up to 46vw wide, so the logo gets what is left: 54vw - 104px. */
+  .logoDockPill img { max-width: calc(54vw - 104px) !important; }
+}
+@media (max-width: 349.98px) {
+  .logoDockTag img { max-width: calc(100vw - var(--ns-button-room)) !important; }
+}
+@media (max-width: 297.98px) {
+  .logoDockIcon img { max-width: calc(100vw - var(--ns-button-room)) !important; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn { transition: none; }
   .btn:active { transform: none; }

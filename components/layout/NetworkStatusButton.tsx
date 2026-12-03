@@ -20,6 +20,21 @@ const STYLE_CLASS: Record<StatusButtonStyle, string> = {
   icon: styles.round,
 };
 
+const LOGO_DOCK_CLASS: Record<StatusButtonStyle, string> = {
+  tag: styles.logoDockTag,
+  pill: styles.logoDockPill,
+  icon: styles.logoDockIcon,
+};
+
+/**
+ * Class for the navbar's logo wrapper while the status button is shown. On phones
+ * it keeps the logo at the left (instead of centred over the hero) and leaves room
+ * for the button; it does nothing on wider screens. See the .logoDock rules.
+ */
+export function statusLogoDockClass(style: StatusButtonStyle): string {
+  return `${styles.logoDock} ${LOGO_DOCK_CLASS[style]}`;
+}
+
 interface NetworkStatusButtonProps {
   style: StatusButtonStyle;
   /**

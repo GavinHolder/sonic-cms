@@ -9,7 +9,7 @@ import { getSections } from "@/lib/section-manager";
 import { scrollToSection as scrollToSectionUtil } from "@/lib/navigation-utils";
 import { defaultNavbarConfig, type NavbarCtaButton } from "@/lib/navbar-config";
 import { readNavbarStatusSettings, type NavbarStatusSettings } from "@/lib/network-status";
-import NetworkStatusButton from "./NetworkStatusButton";
+import NetworkStatusButton, { statusLogoDockClass } from "./NetworkStatusButton";
 
 // Map feature slug → navbar entry
 const FEATURE_ROUTES: Record<string, { label: string; href: string; icon: string }> = {
@@ -487,6 +487,7 @@ export default function Navbar() {
             <LogoBlock logoUrl={logoUrl} companyName={companyName} effectiveScrolled={effectiveScrolled}
               mobileOpen={mobileOpen} isDarkBackground={isDarkBackground} navTransition={navTransition}
               matchTextColor={matchTextColor}
+              extraClassName={navbarStyleLoaded && statusSettings.enabled ? statusLogoDockClass(statusSettings.style) : undefined}
               navLogoSrc={navLogoSrc} navLogoAlt={navLogoAlt} navLogoHeight={navLogoHeight} navLogoWidth={navLogoWidth} />
 
             {/* Right: links + tools + CTA */}
@@ -710,11 +711,13 @@ export default function Navbar() {
 
 // ── Sub-components ──────────────────────────────────────────────────────────
 
-function LogoBlock({ logoUrl, companyName, effectiveScrolled, mobileOpen, isDarkBackground, navTransition, matchTextColor, navLogoSrc, navLogoAlt, navLogoHeight, navLogoWidth }: {
+function LogoBlock({ logoUrl, companyName, effectiveScrolled, mobileOpen, isDarkBackground, navTransition, matchTextColor, extraClassName, navLogoSrc, navLogoAlt, navLogoHeight, navLogoWidth }: {
   logoUrl: string; companyName: string; effectiveScrolled: boolean;
   mobileOpen: boolean; isDarkBackground: boolean; navTransition: string;
   /** Optional contrast color from the color-matched navbar feature (null = default). */
   matchTextColor?: string | null;
+  /** Only set while the network status button is shown (phone layout rule lives with that button). */
+  extraClassName?: string;
   // Navbar Logo panel override + display size — see the state declarations' own
   // comment at the top of Navbar for why these were previously dead admin fields.
   navLogoSrc?: string; navLogoAlt?: string; navLogoHeight?: number; navLogoWidth?: number;
@@ -723,7 +726,7 @@ function LogoBlock({ logoUrl, companyName, effectiveScrolled, mobileOpen, isDark
   const effHeight = navLogoHeight || 36;
   const effWidth = navLogoWidth || 0;
   return (
-    <div className="d-flex align-items-center" style={{
+    <div className={extraClassName ? `d-flex align-items-center ${extraClassName}` : "d-flex align-items-center"} style={{
       position: effectiveScrolled || mobileOpen ? "relative" : "absolute",
       left: effectiveScrolled || mobileOpen ? "0" : "50%",
       transform: effectiveScrolled || mobileOpen ? "translateX(0)" : "translateX(-50%)",

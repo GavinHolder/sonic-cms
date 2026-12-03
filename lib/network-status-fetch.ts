@@ -64,7 +64,8 @@ async function readCappedText(response: Response): Promise<string | null> {
  *   changes its answer between the check and the request is not fully prevented.
  *   Mitigated by: Super Admin only setting, https only (the certificate must match
  *   the name), no redirects, and only an allow-listed shape is ever returned.
- * - Upstream redirects (`redirect: "error"`), times out (5s abort), answers non-2xx,
+ * - Upstream redirects (`redirect: "error"`), times out (5s abort covering the name
+ *   lookup and the request), answers non-2xx,
  *   sends more than 64KB, or sends something that is not JSON.
  * - Upstream is slow for everyone: at most one request is in flight at a time and
  *   the result (including "unknown") is cached for 30 seconds.
@@ -79,7 +80,11 @@ async function fetchUpstreamStatus(feedUrl: string): Promise<NetworkStatus> {
   try {
     const host = new URL(checked.url).hostname;
     if (!host.startsWith("[") && !/^[\d.]+$/.test(host)) {
-      const addresses = await lookup(host, { all: true });
+      // The 5s limit covers the name lookup too: whichever settles first wins.
+      const timedOut = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener("abort", () => reject(new Error("Status feed lookup timed out")), { once: true });
+      });
+      const addresses = await Promise.race([lookup(host, { all: true }), timedOut]);
       if (addresses.length === 0 || addresses.some((a) => isPrivateAddress(a.address))) {
         return unknownStatus(checkedAt);
       }

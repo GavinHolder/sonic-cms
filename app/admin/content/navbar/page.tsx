@@ -60,6 +60,9 @@ export default function NavbarEditorPage() {
   const [config, setConfig] = useState<NavbarConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // True once the status feed address input was edited; sent with the save so the
+  // server only applies that field when it really changed (never stored).
+  const [statusFeedUrlTouched, setStatusFeedUrlTouched] = useState(false);
 
   // ── Navbar style (stored in site-config) ──────────────────────────────────
   const [navbarStyle, setNavbarStyle] = useState<"standard" | "tall">("standard");
@@ -220,11 +223,12 @@ export default function NavbarEditorPage() {
       const res = await fetch("/api/navbar", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(config),
+        body: JSON.stringify({ ...config, statusFeedUrlTouched }),
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error?.message || "Save failed");
       setConfig(json.data);
+      setStatusFeedUrlTouched(false);
       showAlert("success", "Navbar settings saved successfully.");
     } catch (err: any) {
       console.error("Failed to save navbar config:", err);
@@ -547,7 +551,7 @@ export default function NavbarEditorPage() {
         </div>
 
         {/* ── Network Status Indicator ─────────────────────────────────────── */}
-        <NetworkStatusSettingsCard config={config} setField={setField} />
+        <NetworkStatusSettingsCard config={config} setField={setField} onFeedUrlEdited={() => setStatusFeedUrlTouched(true)} />
 
         {/* ── Logo ─────────────────────────────────────────────────────────── */}
         <div className="col-12">

@@ -2,12 +2,15 @@
 
 import { useEffect, useState } from "react";
 import type { NavbarConfig } from "@/lib/navbar-config";
+import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
 import { NETWORK_STATUS_PAGE_PATH, validateStatusFeedUrl, type StatusButtonStyle } from "@/lib/network-status";
 
 interface NetworkStatusSettingsCardProps {
   config: NavbarConfig;
   /** The navbar editor's own field setter; values are saved with its Save button. */
   setField: <K extends keyof NavbarConfig>(key: K, value: NavbarConfig[K]) => void;
+  /** Called when the feed address input is edited, so the save knows to send it as a change. */
+  onFeedUrlEdited: () => void;
 }
 
 const STYLE_OPTIONS: Array<{ value: StatusButtonStyle; label: string; help: string }> = [
@@ -21,13 +24,13 @@ const STYLE_OPTIONS: Array<{ value: StatusButtonStyle; label: string; help: stri
  * Only edits fields of the navbar config it is given; saving stays with the page.
  * The feed address is Super Admin only (also enforced by PATCH /api/navbar).
  */
-export default function NetworkStatusSettingsCard({ config, setField }: NetworkStatusSettingsCardProps) {
+export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlEdited }: NetworkStatusSettingsCardProps) {
   // null = role not known yet → treat as not allowed until it is.
   const [role, setRole] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/auth/me")
+    fetchWithRefresh("/api/auth/me")
       .then((r) => r.json())
       .then((d) => { if (!cancelled && d?.success && d.data?.user?.role) setRole(d.data.user.role); })
       .catch(() => undefined);
@@ -98,12 +101,12 @@ export default function NetworkStatusSettingsCard({ config, setField }: NetworkS
               value={feedUrl}
               disabled={!canEditFeed}
               aria-describedby="statusFeedUrlHelp"
-              onChange={(e) => setField("statusFeedUrl", e.target.value)}
+              onChange={(e) => { setField("statusFeedUrl", e.target.value); onFeedUrlEdited(); }}
             />
             {feedError && <div className="invalid-feedback d-block">{feedError}</div>}
             <div id="statusFeedUrlHelp" className="form-text">
               Where the live status is read from. Must start with https://. Visitors never see this address.
-              {!canEditFeed && role !== null && (
+              {!canEditFeed && (
                 <span className="d-block mt-1">
                   <i className="bi bi-lock me-1" aria-hidden="true" />
                   Only a Super Admin can change the feed address.

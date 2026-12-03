@@ -155,10 +155,14 @@ describe("validateStatusFeedUrl", () => {
   it.each([
     "https://status.example.com/api/public/status",
     "https://example.com",
-    "https://example.com:8443/feed.json?x=1",
+    "https://example.com/feed.json?x=1",
     "https://8.8.8.8/status",
   ])("accepts %s", (url) => {
     expect(validateStatusFeedUrl(url)).toEqual({ ok: true, url: new URL(url).toString() });
+  });
+
+  it("accepts the default port written out", () => {
+    expect(validateStatusFeedUrl("https://example.com:443/")).toEqual({ ok: true, url: "https://example.com/" });
   });
 
   it.each([
@@ -195,6 +199,17 @@ describe("validateStatusFeedUrl", () => {
     ["https://[::ffff:127.0.0.1]/", "IPv4-mapped loopback"],
     ["https://[::ffff:10.0.0.1]/", "IPv4-mapped private"],
     ["https://user:pass@example.com/", "credentials"],
+    ["https://example.com:22/", "ssh port"],
+    ["https://example.com:8443/feed.json", "non-default port"],
+    ["https://[::127.0.0.1]/", "IPv4-compatible loopback"],
+    ["https://[::ffff:0:10.0.0.1]/", "IPv4-translated private"],
+    ["https://[64:ff9b::a9fe:a9fe]/", "NAT64 link-local metadata"],
+    ["https://[64:ff9b::10.0.0.1]/", "NAT64 private"],
+    ["https://[2002:7f00:1::]/", "6to4"],
+    ["https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/", "Teredo"],
+    ["https://198.18.0.1/", "benchmarking range"],
+    ["https://198.19.255.255/", "benchmarking range top"],
+    ["https://192.0.0.8/", "protocol assignments"],
     [`https://example.com/${"a".repeat(600)}`, "too long"],
   ])("rejects %s (%s)", (url) => {
     const result = validateStatusFeedUrl(url);
@@ -212,7 +227,11 @@ describe("isPrivateAddress", () => {
     "treats %s as private or unusable",
     (ip) => expect(isPrivateAddress(ip)).toBe(true),
   );
-  it.each(["8.8.8.8", "172.32.0.1", "93.184.216.34", "2606:4700:4700::1111"])("treats %s as public", (ip) =>
+  it.each([
+    "::127.0.0.1", "::ffff:0:192.168.1.1", "64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "2002:c0a8:101::", "2001::1",
+    "198.18.0.1", "192.0.0.1", "1::2::3", "1:2:3:4:5:6:7:8:9", "12345::",
+  ])("treats %s as private or unusable", (ip) => expect(isPrivateAddress(ip)).toBe(true));
+  it.each(["8.8.8.8", "172.32.0.1", "93.184.216.34", "2606:4700:4700::1111", "198.17.0.1", "198.20.0.1", "192.0.1.1", "64:ff9b::808:808", "2001:db8::1", "2001:4860:4860::8888"])("treats %s as public", (ip) =>
     expect(isPrivateAddress(ip)).toBe(false),
   );
 });

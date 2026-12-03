@@ -17,13 +17,15 @@ import { isStatusButtonStyle, validateStatusFeedUrl } from "@/lib/network-status
 /**
  * GET /api/navbar
  * Returns the current navbar configuration. No auth required.
- * The network status feed address is only included for a signed-in admin
- * (the editor needs it); visitors never receive it.
+ * The network status feed address is only included for a signed-in EDITOR or
+ * above (the editor screen shows it); everyone else receives it blank.
  */
 export async function GET(request: NextRequest) {
   try {
     const saved = await readConfig();
-    const config: NavbarConfig = authenticate(request) ? saved : { ...saved, statusFeedUrl: "" };
+    const viewer = authenticate(request);
+    const maySeeFeedUrl = viewer !== null && hasRole(viewer.role, "EDITOR");
+    const config: NavbarConfig = maySeeFeedUrl ? saved : { ...saved, statusFeedUrl: "" };
     // No Cache-Control here previously meant browsers were free to apply their own
     // heuristic caching to this response — confirmed live: an admin saving a new
     // logoHeight showed correctly on a fresh fetch, but a browser tab that had
@@ -53,21 +55,22 @@ export async function PATCH(request: NextRequest) {
 
     // Network status feed address: the server fetches this address, so only a
     // Super Admin may change it, and it must pass the same check used before
-    // every fetch. Sending the unchanged value back (the editor saves the whole
-    // config) is allowed for any editor.
+    // every fetch. It is applied ONLY when the editor says the field was edited
+    // (statusFeedUrlTouched): the editor posts the whole config back, and the
+    // value it loaded may have been blanked by GET (expired session / lower role),
+    // so an untouched value must never overwrite the stored one or block the save.
+    // statusFeedUrlTouched itself is never written to the config file.
     let statusFeedUrl = current.statusFeedUrl ?? "";
-    if (body.statusFeedUrl !== undefined) {
-      const requested = String(body.statusFeedUrl).trim();
-      if (requested !== statusFeedUrl) {
-        if (!hasRole(user.role, "SUPER_ADMIN")) {
-          return errorResponse("FORBIDDEN", "Only a Super Admin can change the status feed address.", 403, "statusFeedUrl");
-        }
-        if (requested !== "") {
-          const checked = validateStatusFeedUrl(requested);
-          if (!checked.ok) return errorResponse("VALIDATION_ERROR", checked.reason, 400, "statusFeedUrl");
-        }
-        statusFeedUrl = requested;
+    if (body.statusFeedUrlTouched === true) {
+      if (!hasRole(user.role, "SUPER_ADMIN")) {
+        return errorResponse("FORBIDDEN", "Only a Super Admin can change the status feed address.", 403, "statusFeedUrl");
       }
+      const requested = typeof body.statusFeedUrl === "string" ? body.statusFeedUrl.trim() : "";
+      if (requested !== "") {
+        const checked = validateStatusFeedUrl(requested);
+        if (!checked.ok) return errorResponse("VALIDATION_ERROR", checked.reason, 400, "statusFeedUrl");
+      }
+      statusFeedUrl = requested;
     }
 
     const updated: NavbarConfig = {
