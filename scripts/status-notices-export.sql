@@ -8,16 +8,30 @@
 -- place of data/status-notices.json in the app's data volume, and only THEN start
 -- the old image.
 --
--- What it writes (the same as legacyExport in lib/status-notices-rows.ts):
---   - every notice that is not deleted, newest first (ord DESC);
+-- What it writes (the same as legacyExport in lib/status-notices-rows.ts, for the
+-- same notices the app reads in lib/status-notices-server.ts):
+--   - every OPEN notice that is not deleted, plus the newest 200 RESOLVED ones
+--     that are not deleted (by ord), all newest first (ord DESC);
 --   - each notice's entries in order (seq), without superseded closing messages
 --     and without revisions;
 --   - "closing": true only on a closing entry; times as ISO UTC with milliseconds.
 -- Authors, deleted notices and replaced messages stay in the database only.
 --
 -- The timestamp columns hold UTC (Prisma writes UTC into TIMESTAMP(3)).
--- The old image shows at most 200 notices and refuses to save a file over 1 MB.
+-- The old image shows at most 200 notices and refuses to save a file over 1 MB;
+-- older resolved notices stay in the database only.
 
+WITH shown AS (
+  SELECT o.* FROM "status_notices" o
+  WHERE o."deletedAt" IS NULL AND o."status" <> 'resolved'
+  UNION ALL
+  (
+    SELECT r.* FROM "status_notices" r
+    WHERE r."deletedAt" IS NULL AND r."status" = 'resolved'
+    ORDER BY r."ord" DESC
+    LIMIT 200
+  )
+)
 SELECT COALESCE(json_agg(t.notice ORDER BY t.ord DESC), '[]'::json) AS notices
 FROM (
   SELECT
@@ -46,6 +60,5 @@ FROM (
         WHERE e."noticeId" = n."id" AND e."supersededAt" IS NULL
       )
     ) AS notice
-  FROM "status_notices" n
-  WHERE n."deletedAt" IS NULL
+  FROM shown n
 ) t;

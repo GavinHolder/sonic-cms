@@ -1,19 +1,23 @@
 /**
  * Real-database checks for the status notices store: what a stand-in for Prisma cannot prove.
  *  - two writers at once are kept apart by the advisory lock;
- *  - scripts/status-notices-export.sql writes exactly what legacyExport writes.
+ *  - scripts/status-notices-export.sql writes exactly what legacyExport writes, for the notices the app reads;
+ *  - a read is one repeatable-read transaction, and its result is saved as the last good copy.
  * Runs ONLY against a localhost DATABASE_URL that already has the status_notices tables, and
  * creates + removes its own rows. Skips (with a clear message) otherwise. Never targets a
  * non-localhost database, and never runs the legacy import (it is stubbed).
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { readFileSync, existsSync } from 'fs'
+import { readFileSync, existsSync, mkdtempSync, rmSync } from 'fs'
+import os from 'os'
+import path from 'path'
 import { PrismaClient } from '@prisma/client'
 import type { CreateNoticeInput, Notice } from '@/lib/status-notices'
 
 vi.mock('@/lib/status-notices-import', () => ({ ensureLegacyImport: vi.fn(async () => ({ sha: 'test' })) }))
 
-import { applyNoticeOp } from '@/lib/status-notices-server'
+import { applyNoticeOp, readStatusNotices } from '@/lib/status-notices-server'
+import { noticeState } from '@/lib/status-notices-state'
 import { legacyExport } from '@/lib/status-notices-rows'
 
 function localUrl(): string | null {
@@ -114,4 +118,56 @@ describe('status notices store on a real database', () => {
     expect(mine.map((n) => n.id)).not.toContain(gone.id)
     expect(JSON.stringify(mine)).toBe(JSON.stringify(legacyExport(rows)))
   })
+
+  it('a read is one snapshot of the open and the resolved notices, and is saved as the last good copy', async (ctx) => {
+    if (!ready || !db) return ctx.skip()
+    const open = await create('Open.')
+    const closed = await create('Closed.')
+    await applyNoticeOp({ kind: 'close', noticeId: closed.id, message: 'Fixed.' }, ACTOR)
+    // The last good copy is written under the working directory: keep it out of the project.
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'status-notices-realdb-'))
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    try {
+      noticeState().markerSeen = true // the import is stubbed here
+      const shown = await readStatusNotices()
+      const mine = shown.filter((n) => n.id === open.id || n.id === closed.id)
+      expect(mine.map((n) => [n.id, n.status])).toEqual([[closed.id, 'resolved'], [open.id, 'open']])
+      expect(mine[0].entries.map((e) => e.text)).toEqual(['Closed.', 'Fixed.'])
+      await noticeState().saving
+      const onDisk = JSON.parse(readFileSync(path.join(dir, 'data', 'status-notices.lastgood.json'), 'utf8'))
+      expect(onDisk).toEqual(JSON.parse(JSON.stringify(shown)))
+    } finally {
+      await noticeState().saving
+      delete (globalThis as { __statusNotices?: unknown }).__statusNotices
+      cwd.mockRestore()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('the SQL export stops at the newest 200 resolved notices, and keeps every open one', async (ctx) => {
+    if (!ready || !db) return ctx.skip()
+    const open = await create('Open, and older than every resolved one.')
+    const resolved: Notice[] = []
+    for (let i = 0; i < 201; i += 1) {
+      const notice = await create(`Resolved ${i}`)
+      resolved.push(notice)
+      // Resolved as it goes: no more than 200 notices may be open at once.
+      await db.statusNotice.update({ where: { id: notice.id }, data: { status: 'resolved', resolvedAt: new Date() } })
+    }
+
+    const sql = readFileSync('scripts/status-notices-export.sql', 'utf8')
+    const [{ notices }] = await db.$queryRawUnsafe<Array<{ notices: Array<{ id: string; status: string }> }>>(sql)
+    const ids = notices.map((n) => n.id)
+    expect(notices.filter((n) => n.status === 'resolved')).toHaveLength(200)
+    expect(ids).toContain(open.id)
+    expect(ids).toContain(resolved[200].id) // the newest
+    expect(ids).toContain(resolved[1].id)
+    expect(ids).not.toContain(resolved[0].id) // the 201st newest
+    // Newest first throughout.
+    const here = new Set([open.id, ...resolved.map((n) => n.id)])
+    const mine = ids.filter((id) => here.has(id))
+    expect(mine).toHaveLength(201)
+    expect(mine.slice(0, 2)).toEqual([resolved[200].id, resolved[199].id])
+    expect(mine.at(-1)).toBe(open.id)
+  }, 60_000)
 })
