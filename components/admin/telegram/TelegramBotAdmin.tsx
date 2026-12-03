@@ -64,10 +64,12 @@ export default function TelegramBotAdmin() {
       {error && <div className="alert alert-warning py-2 small" role="alert" style={{ maxWidth: 760 }}>{error}</div>}
       {showWizard ? (
         <TelegramBotWizard
-          key={view}
+          // "auto" and "wizard" are the same first-time wizard: one key, so it is not restarted when it holds the screen after connecting.
+          key={view === "replace" ? "replace" : "setup"}
           status={status}
           reload={reload}
           replaceOnly={view === "replace"}
+          onConnected={() => setView("wizard")}
           onCancel={view === "replace" ? () => setView("panel") : undefined}
           onDone={() => { setView("panel"); void reload(true); }}
         />

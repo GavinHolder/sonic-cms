@@ -55,7 +55,7 @@ vi.mock('@/lib/audit-log', () => ({
 
 import { POST } from '@/app/api/plugins/telegram-status-bot/webhook/route'
 import { COOLDOWN_REPLY, GROUP_REPLY, LINKED_REPLY, PRIVATE_REPLY, resetBotMemory, secretMatches, parseUpdate } from '@/lib/telegram/bot'
-import { STATE_KEY, loadBot, saveBotConnection, type BotState } from '@/lib/telegram/store'
+import { STATE_KEY, loadBot, saveBotConnection, wipeBot, type BotState } from '@/lib/telegram/store'
 import { issueLinkCode } from '@/lib/telegram/link-codes'
 
 const TOKEN = '123456789:AAExampleExampleExampleExampleExample'
@@ -411,6 +411,115 @@ describe('webhook: linked chats', () => {
     expect(lastSent().text).toMatch(/^Not saved\. The updates could not be saved just now\./)
     expect(lastSent().text).not.toContain('disk full')
     expect(audit.calls).toEqual([])
+  })
+})
+
+describe('webhook: review fixes', () => {
+  it('a double tap on "Post" (two updates at once, same button) posts exactly one notice', async () => {
+    await connect()
+    await say('/new')
+    await press('Maintenance')
+    await press('Planned')
+    await press('Wireless')
+    await press('Done')
+    await say('Northfield')
+    await say('2026-12-05 22:00')
+    await say('2026-12-06 02:00')
+    await say('Upgrading the tower.')
+    const token = tokenFor('Post')
+    const responses = await Promise.all([hook(buttonUpdate(LINKED, token)), hook(buttonUpdate(LINKED, token))])
+    expect(responses.map((r) => r.status)).toEqual([200, 200])
+    expect(store.notices).toHaveLength(1)
+    expect(store.writes).toBe(1)
+    expect(audit.calls.map((c) => c.entry.action)).toEqual(['create'])
+  })
+
+  it('updates for different chats are not held up by each other, and nothing is left queued', async () => {
+    await connect({ links: [...state().links, { chatId: 5002, name: 'Second', username: null, linkedAt: SERVER_NOW, linkedBy: 'admin' }] })
+    await Promise.all([say('/status'), say('/status', 5002), say('/status'), say('/status', 5002)])
+    expect(telegram.sent.filter((m) => m.chatId === LINKED)).toHaveLength(2)
+    expect(telegram.sent.filter((m) => m.chatId === 5002)).toHaveLength(2)
+  })
+
+  it('too many wrong codes from many accounts: codes are kept, every attempt is refused until the window passes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const start = Date.now()
+      // Issued a little "later" so it is still unexpired once the 10-minute block has passed.
+      await connect({ codes: issueCode('11112222', 'alice', start + 9 * 60 * 1000) })
+      for (let i = 0; i < 31; i++) await say('99990000', 9000 + i)
+      expect((await loadBot())?.state.codes).toHaveLength(1)
+
+      telegram.sent = []
+      await say('11112222', 9100)
+      expect(telegram.sent.map((m) => m.text)).toEqual([PRIVATE_REPLY]) // the same generic reply, even for the right code
+      expect((await loadBot())?.state.links.some((l) => l.chatId === 9100)).toBe(false)
+      expect((await loadBot())?.state.codes).toHaveLength(1)
+
+      vi.setSystemTime(start + 10 * 60 * 1000 + 1000)
+      await say('11112222', 9100)
+      expect(lastSent()).toMatchObject({ chatId: 9100, text: LINKED_REPLY })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a flood of strangers cannot use up the replies meant for linked people', async () => {
+    vi.stubEnv('NODE_ENV', 'production') // the shared rate limiter is switched off under test
+    await connect()
+    const base = 990000 + Math.floor(Math.random() * 100000) * 1000
+    for (let i = 0; i < 130; i++) await say('hello', base + i)
+    const refusals = telegram.sent.filter((m) => m.text === PRIVATE_REPLY)
+    expect(refusals.length).toBeGreaterThan(0)
+    expect(refusals.length).toBeLessThanOrEqual(20)
+
+    telegram.sent = []
+    await say('/status')
+    expect(telegram.sent.map((m) => m.chatId)).toEqual([LINKED])
+  })
+
+  it('messages that are not 8 digits do not use up code attempts', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    await connect({ codes: issueCode('11112222') })
+    const chat = 770000 + Math.floor(Math.random() * 100000)
+    for (const text of ['hello', '/start', '1234567', '123456789', '1111 2222', 'code 11112222', '', 'x', 'y', 'z']) await say(text, chat)
+    expect(telegram.sent.filter((m) => m.chatId === chat).every((m) => m.text === PRIVATE_REPLY)).toBe(true)
+    await say(' 11112222 ', chat)
+    expect(lastSent()).toMatchObject({ chatId: chat, text: LINKED_REPLY })
+  })
+
+  it('wrong-secret requests are answered from memory, not from the database', async () => {
+    await connect()
+    const { default: prisma } = await import('@/lib/prisma')
+    const { getPlugin } = await import('@/lib/plugins/registry')
+    vi.mocked(prisma.systemSettings.findMany).mockClear()
+    vi.mocked(getPlugin).mockClear()
+    for (let i = 0; i < 10; i++) expect((await hook(textUpdate(LINKED, '/status'), `wrong-${i}`)).status).toBe(401)
+    expect(vi.mocked(prisma.systemSettings.findMany).mock.calls.length).toBeLessThanOrEqual(1)
+    expect(vi.mocked(getPlugin).mock.calls.length).toBeLessThanOrEqual(1)
+    untouched()
+    // The right secret still works straight afterwards.
+    await say('/status')
+    expect(lastSent()).toMatchObject({ chatId: LINKED, text: 'There are no open notices.' })
+  })
+
+  it('a new secret, a disconnect or a disabled plugin takes effect on the very next request', async () => {
+    await connect()
+    expect((await say('/status')).status).toBe(200)
+
+    const NEW_SECRET = 'another-webhook-secret-0123456789abcdefghijk'
+    await saveBotConnection({ token: TOKEN, secret: NEW_SECRET, state: state() })
+    expect((await hook(textUpdate(LINKED, '/status'), SECRET)).status).toBe(401)
+    expect((await hook(textUpdate(LINKED, '/status'), NEW_SECRET)).status).toBe(200)
+
+    plugin.enabled = false
+    telegram.sent = []
+    expect((await hook(textUpdate(LINKED, '/status'), NEW_SECRET)).status).toBe(404)
+    expect(telegram.sent).toEqual([])
+    plugin.enabled = true
+
+    await wipeBot()
+    expect((await hook(textUpdate(LINKED, '/status'), NEW_SECRET)).status).toBe(404)
   })
 })
 

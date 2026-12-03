@@ -144,7 +144,7 @@ export default function TelegramBotPanel({ status, reload, onReplaceToken }: Tel
             )}
             {linking ? (
               <div className="border-top pt-3">
-                <LinkCodeCard botUsername={status.bot?.username ?? ""} onPoll={poll} autoStart />
+                <LinkCodeCard botUsername={status.bot?.username ?? ""} onPoll={poll} autoStart linkedCount={status.links.length} />
                 <button type="button" className="btn btn-link btn-sm px-0 mt-2" onClick={() => setLinking(false)}>Done linking</button>
               </div>
             ) : (

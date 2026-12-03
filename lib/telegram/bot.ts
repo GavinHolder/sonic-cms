@@ -39,8 +39,13 @@
  *   the reason in plain words; nothing is changed; Telegram still gets 200.
  * - Telegram cannot be reached when replying → logged without the token; the
  *   change (if any) has already been saved and audited.
- * - Flood of messages → per-chat limits, then silence; all outgoing messages
- *   share one global cap per minute.
+ * - Flood of messages → per-chat limits, then silence; replies to linked people
+ *   share one global cap per minute, refusals to everyone else a separate,
+ *   smaller one (so strangers cannot use up the replies meant for staff).
+ * - Two updates for one chat arrive together (a double tap) → they are handled
+ *   one after the other (chatChains), so the second sees what the first did.
+ * - Many wrong link codes from many accounts → code attempts are refused for
+ *   10 minutes. Unused codes are kept, so staff can still link afterwards.
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -54,7 +59,7 @@ import type { NoticeChange } from "@/lib/status-notices";
 import { TelegramError, answerCallbackQuery, sendMessage } from "./client";
 import { converse, isSessionExpired, type BotEvent, type ConversationDeps, type Reply, type Session, type WriteOutcome } from "./conversation";
 import { addLink, isLinked, isLinkCodeShape, redeemLinkCode } from "./link-codes";
-import { changeBotState, type ConnectedBot } from "./store";
+import { changeBotState, clearWebhookGate, type ConnectedBot } from "./store";
 
 export const PLUGIN_SLUG = "telegram-status-bot";
 export const WEBHOOK_PATH = "/api/plugins/telegram-status-bot/webhook";
@@ -136,6 +141,8 @@ export function parseUpdate(raw: unknown): ParsedUpdate | null {
 const MAX_REMEMBERED_UPDATES = 2000;
 const seenUpdates = new Set<number>();
 const sessions = new Map<number, Session>();
+/** The update being handled (and any waiting behind it) per chat. An entry is removed when its chain settles. */
+const chatChains = new Map<number, Promise<void>>();
 
 /** True the first time an update id is seen. Remembers the most recent 2000. */
 function firstSight(updateId: number): boolean {
@@ -149,6 +156,9 @@ function firstSight(updateId: number): boolean {
 export function resetBotMemory(): void {
   seenUpdates.clear();
   sessions.clear();
+  wrongCodes = [];
+  codeTriesBlockedUntil = 0;
+  clearWebhookGate();
 }
 
 /** End one chat's conversation (used when a linked person is removed). */
@@ -166,8 +176,9 @@ function logTelegramFailure(what: string, error: unknown): void {
   console.error(`[telegram-bot] ${what} failed: ${detail}`);
 }
 
-async function send(bot: ConnectedBot, chatId: number, reply: Reply): Promise<void> {
-  if (!allowed("telegramOutbound", "all")) {
+/** `budget`: replies to linked people use the main one; refusals to anyone else have their own small one. */
+async function send(bot: ConnectedBot, chatId: number, reply: Reply, budget: "telegramOutbound" | "telegramRefusalGlobal" = "telegramOutbound"): Promise<void> {
+  if (!allowed(budget, "all")) {
     console.error("[telegram-bot] Outgoing message limit reached; a reply was not sent.");
     return;
   }
@@ -243,25 +254,29 @@ function conversationDeps(bot: ConnectedBot, update: ParsedUpdate, request: Requ
 
 // ── Unlinked chats ──────────────────────────────────────────────────────────
 
-/** Wrong codes from all chats together; past the limit every unused code is cancelled. */
+/** Wrong codes from all chats together; past the limit nobody can try a code until the window has passed. Unused codes are kept. */
 const WRONG_CODE_LIMIT = 30;
 const WRONG_CODE_WINDOW_MS = 10 * 60 * 1000;
 let wrongCodes: number[] = [];
+let codeTriesBlockedUntil = 0;
 
 async function handleUnlinked(bot: ConnectedBot, update: ParsedUpdate, request: Request): Promise<void> {
   const chatKey = String(update.chatId);
   const refuse = async () => {
-    if (allowed("telegramRefusal", chatKey)) await send(bot, update.chatId, { text: PRIVATE_REPLY });
+    if (allowed("telegramRefusal", chatKey)) await send(bot, update.chatId, { text: PRIVATE_REPLY }, "telegramRefusalGlobal");
   };
   const text = update.event.kind === "text" ? update.event.text.trim() : "";
+  // Only something that looks like a code (exactly 8 digits) counts as a code attempt.
   if (!isLinkCodeShape(text)) return refuse();
+  const now = Date.now();
+  // Too many wrong codes from everyone together: no code is looked at, right or wrong, and the reply is the usual one.
+  if (now < codeTriesBlockedUntil) return refuse();
 
   if (!allowed("telegramLinkTry", chatKey)) {
-    if (allowed("telegramOnce", `cooldown:${chatKey}`)) await send(bot, update.chatId, { text: COOLDOWN_REPLY });
+    if (allowed("telegramOnce", `cooldown:${chatKey}`)) await send(bot, update.chatId, { text: COOLDOWN_REPLY }, "telegramRefusalGlobal");
     return;
   }
 
-  const now = Date.now();
   const result: { outcome: "linked" | "wrong" | "full" } = { outcome: "wrong" };
   await changeBotState((state) => {
     const redeemed = redeemLinkCode(state.codes, text, now);
@@ -287,13 +302,13 @@ async function handleUnlinked(bot: ConnectedBot, update: ParsedUpdate, request: 
     });
     return send(bot, update.chatId, { text: LINKED_REPLY });
   }
-  if (result.outcome === "full") return send(bot, update.chatId, { text: FULL_REPLY });
+  if (result.outcome === "full") return send(bot, update.chatId, { text: FULL_REPLY }, "telegramRefusalGlobal");
 
   wrongCodes = [...wrongCodes.filter((at) => now - at < WRONG_CODE_WINDOW_MS), now];
   if (wrongCodes.length > WRONG_CODE_LIMIT) {
     wrongCodes = [];
-    await changeBotState((state) => ({ ...state, codes: [] }));
-    console.error("[telegram-bot] Too many wrong link codes: all unused codes were cancelled.");
+    codeTriesBlockedUntil = now + WRONG_CODE_WINDOW_MS;
+    console.error("[telegram-bot] Too many wrong link codes: code attempts are refused for 10 minutes.");
   }
   return refuse();
 }
@@ -304,13 +319,25 @@ async function handleUnlinked(bot: ConnectedBot, update: ParsedUpdate, request: 
  * Act on one authenticated update. Never throws: whatever happens, the webhook
  * route answers Telegram with 200 so it does not retry in a loop.
  */
-export async function handleUpdate(bot: ConnectedBot, update: ParsedUpdate, request: Request): Promise<void> {
+export function handleUpdate(bot: ConnectedBot, update: ParsedUpdate, request: Request): Promise<void> {
+  // One at a time per chat: a second update for the same chat waits for the first to finish.
+  const chatId = update.chatId;
+  const run = (chatChains.get(chatId) ?? Promise.resolve()).then(() => handleInTurn(bot, update, request));
+  chatChains.set(chatId, run);
+  void run.then(() => {
+    if (chatChains.get(chatId) === run) chatChains.delete(chatId);
+  });
+  return run;
+}
+
+/** One update, with no other update for the same chat in progress. Never throws. */
+async function handleInTurn(bot: ConnectedBot, update: ParsedUpdate, request: Request): Promise<void> {
   try {
     if (!firstSight(update.updateId)) return;
     await answer(bot, update);
 
     if (!update.isPrivate) {
-      if (allowed("telegramOnce", `group:${update.chatId}`)) await send(bot, update.chatId, { text: GROUP_REPLY });
+      if (allowed("telegramOnce", `group:${update.chatId}`)) await send(bot, update.chatId, { text: GROUP_REPLY }, "telegramRefusalGlobal");
       return;
     }
     if (!isLinked(bot.state.links, update.chatId)) return await handleUnlinked(bot, update, request);

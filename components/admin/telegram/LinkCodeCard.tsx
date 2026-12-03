@@ -9,6 +9,8 @@ interface LinkCodeCardProps {
   onPoll: () => void;
   /** Create the first code as soon as the card appears (the wizard does; the status panel waits for the button). */
   autoStart?: boolean;
+  /** How many people are linked right now. When it goes up after a code was created, that code has been used. */
+  linkedCount?: number;
 }
 
 interface IssuedCode { code: string; expiresAt: string }
@@ -23,8 +25,8 @@ function remainingSeconds(expiresAt: string, now: number): number {
  * One-time link code with a countdown and the instructions for the person
  * being linked. The code is shown once here; the server only keeps its hash.
  */
-export default function LinkCodeCard({ botUsername, onPoll, autoStart = false }: LinkCodeCardProps) {
-  const [issued, setIssued] = useState<IssuedCode | null>(null);
+export default function LinkCodeCard({ botUsername, onPoll, autoStart = false, linkedCount }: LinkCodeCardProps) {
+  const [issued, setIssued] = useState<(IssuedCode & { linkedThen: number | undefined }) | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
@@ -38,7 +40,7 @@ export default function LinkCodeCard({ botUsername, onPoll, autoStart = false }:
       setError(result.message);
       return;
     }
-    setIssued(result.data);
+    setIssued({ ...result.data, linkedThen: linkedCount });
     setNow(Date.now());
   }
 
@@ -49,18 +51,21 @@ export default function LinkCodeCard({ botUsername, onPoll, autoStart = false }:
     return () => window.clearTimeout(timer);
   }, [autoStart]);
 
+  const left = issued && now !== null ? remainingSeconds(issued.expiresAt, now) : 0;
+  const used = issued !== null && linkedCount !== undefined && issued.linkedThen !== undefined && linkedCount > issued.linkedThen;
+  const expired = issued !== null && !used && left === 0;
+  // Nothing left to wait for once the code has expired or been used: the countdown and the polling stop.
+  const waiting = issued !== null && !used && !expired;
+
   useEffect(() => {
-    if (!issued) return;
+    if (!waiting) return;
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     const poll = window.setInterval(onPoll, POLL_MS);
     return () => {
       window.clearInterval(tick);
       window.clearInterval(poll);
     };
-  }, [issued, onPoll]);
-
-  const left = issued && now !== null ? remainingSeconds(issued.expiresAt, now) : 0;
-  const expired = issued !== null && left === 0;
+  }, [waiting, issued, onPoll]);
   const botLink = `https://t.me/${botUsername}`;
 
   return (
@@ -73,7 +78,7 @@ export default function LinkCodeCard({ botUsername, onPoll, autoStart = false }:
 
       {error && <div className="alert alert-danger py-2 small" role="alert">{error}</div>}
 
-      {issued && !expired && (
+      {waiting && issued && (
         <div className="border rounded p-3 mb-3 text-center" aria-live="polite">
           <div className="text-muted small mb-1">One-time link code</div>
           <div className="fw-bold" style={{ fontSize: "2rem", letterSpacing: "0.2em", fontVariantNumeric: "tabular-nums" }}>{issued.code}</div>
@@ -87,8 +92,9 @@ export default function LinkCodeCard({ botUsername, onPoll, autoStart = false }:
         </div>
       )}
       {expired && <div className="alert alert-warning py-2 small" role="status">That code has expired. Create a new one.</div>}
+      {used && <div className="alert alert-success py-2 small" role="status">That code has been used. The person is now linked.</div>}
 
-      {(!issued || expired) && (
+      {!waiting && (
         <button type="button" className="btn btn-primary btn-sm" onClick={createCode} disabled={loading}>
           {loading ? <><span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />Creating code…</> : issued ? "Create a new code" : "Create link code"}
         </button>

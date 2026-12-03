@@ -25,8 +25,11 @@
  * - State JSON damaged or of the wrong shape → read as "no links, no codes" (fail
  *   closed: nobody is linked) while the token stays in place.
  * - Database unreachable → the error is thrown to the caller; the webhook answers
- *   without acting, admin routes answer 500. Nothing is cached, so a wipe or a
- *   removed link takes effect on the very next message.
+ *   without acting, admin routes answer 500. The token, the state and the linked
+ *   list are never cached, so a wipe or a removed link takes effect on the very
+ *   next message. Only the webhook secret is remembered for a minute
+ *   (webhookGateSecret), to turn away unauthenticated callers without database
+ *   reads; saving or wiping a bot forgets it at once.
  * - Process stops between the three writes of a save → they are one transaction,
  *   so either all three are stored or none.
  */
@@ -146,11 +149,49 @@ function upsert(key: string, value: string) {
 /** Store a newly connected bot: token and secret encrypted, all three values in one transaction. */
 export async function saveBotConnection(bot: ConnectedBot): Promise<void> {
   if (!isEncryptionConfigured()) throw new Error("Encryption is not configured; the bot token cannot be stored.");
-  await prisma.$transaction([
-    upsert(TOKEN_KEY, encrypt(bot.token)),
-    upsert(SECRET_KEY, encrypt(bot.secret)),
-    upsert(STATE_KEY, JSON.stringify(bot.state)),
-  ]);
+  try {
+    await prisma.$transaction([
+      upsert(TOKEN_KEY, encrypt(bot.token)),
+      upsert(SECRET_KEY, encrypt(bot.secret)),
+      upsert(STATE_KEY, JSON.stringify(bot.state)),
+    ]);
+  } finally {
+    clearWebhookGate();
+  }
+}
+
+// ── Webhook gate: the first check for callers that have not proved who they are ──
+
+const GATE_TTL_MS = 60 * 1000;
+let gate: { until: number; secret: string | null } | null = null;
+let gateVersion = 0;
+
+/** Forget the remembered webhook secret. Called whenever the bot is saved or wiped. */
+export function clearWebhookGate(): void {
+  gate = null;
+  gateVersion += 1;
+}
+
+/**
+ * The webhook secret to compare an incoming request against, or null when the
+ * webhook is closed (plugin disabled, no bot connected, or the stored values
+ * unreadable). Remembered in this process for up to a minute so that requests
+ * without the right secret cost no database reads and no decryption.
+ *
+ * Used ONLY to turn callers away. A request whose secret matches is then checked
+ * again against freshly loaded values (see the webhook route), so a disabled
+ * plugin or a removed link still takes effect at once. The one delay: after the
+ * plugin is switched back on, the webhook can stay closed for up to a minute
+ * (Telegram retries).
+ */
+export async function webhookGateSecret(isEnabled: () => Promise<boolean>): Promise<string | null> {
+  const now = Date.now();
+  if (gate && now < gate.until) return gate.secret;
+  const version = gateVersion;
+  const secret = (await isEnabled()) ? ((await loadBot())?.secret ?? null) : null;
+  // Not remembered when the bot was saved or wiped while this was loading.
+  if (version === gateVersion) gate = { until: now + GATE_TTL_MS, secret };
+  return secret;
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -176,5 +217,9 @@ export function changeBotState(change: (state: BotState) => BotState | null): Pr
 
 /** Remove the token, the secret, every linked account and every unused code. */
 export async function wipeBot(): Promise<void> {
-  await prisma.systemSettings.deleteMany({ where: { key: { in: ALL_KEYS } } });
+  try {
+    await prisma.systemSettings.deleteMany({ where: { key: { in: ALL_KEYS } } });
+  } finally {
+    clearWebhookGate();
+  }
 }

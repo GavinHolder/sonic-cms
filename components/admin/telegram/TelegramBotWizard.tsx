@@ -11,6 +11,12 @@ interface TelegramBotWizardProps {
   reload: () => Promise<void>;
   /** Leave the wizard for the status panel. */
   onDone: () => void;
+  /**
+   * Called as soon as a first-time setup has connected the bot, BEFORE the status is re-read.
+   * The parent must keep this wizard on screen from then on, so steps 3 and 4 are not skipped
+   * when the status turns to "connected". Not called in replace-only mode.
+   */
+  onConnected?: () => void;
   /** "Replace token": only steps 1 and 2, then back to the panel. */
   replaceOnly?: boolean;
   onCancel?: () => void;
@@ -24,7 +30,7 @@ interface TestOutcome { sent: number; failures: Array<{ name: string; reason: st
  * Setup wizard for the Telegram status bot (SUPER_ADMIN). The token is held in
  * this component's memory until "Yes, connect" and is never shown again after that.
  */
-export default function TelegramBotWizard({ status, reload, onDone, replaceOnly = false, onCancel }: TelegramBotWizardProps) {
+export default function TelegramBotWizard({ status, reload, onDone, onConnected, replaceOnly = false, onCancel }: TelegramBotWizardProps) {
   const toast = useToast();
   const [atStep, setStep] = useState(0);
   const [token, setToken] = useState("");
@@ -73,6 +79,7 @@ export default function TelegramBotWizard({ status, reload, onDone, replaceOnly 
     setToken("");
     setConnected(result.data);
     toast.success(`Connected to @${result.data.username}.`);
+    if (!replaceOnly) onConnected?.();
     await reload();
     if (replaceOnly) onDone();
     else setStep(2);

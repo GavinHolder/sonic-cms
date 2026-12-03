@@ -50,6 +50,7 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   telegramRefusal:  { max: 3,   windowSec: 600 },   // "this bot is private" style replies per chat
   telegramOnce:     { max: 1,   windowSec: 3600 },  // replies sent once (group chats, cool-down notice)
   telegramOutbound: { max: 120, windowSec: 60 },    // every message the bot sends, all chats together
+  telegramRefusalGlobal: { max: 20, windowSec: 60 }, // refusals to chats that are not linked, all together (own bucket, so they cannot use up telegramOutbound)
 }
 
 function positiveInt(raw: string | undefined, fallback: number): number {
