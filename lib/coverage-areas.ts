@@ -13,6 +13,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { withinCoverageTimeout } from "@/lib/coverage-timeout";
 import { MAX_NOTICE_AREA, cleanLine } from "@/lib/status-notices";
 
 /** Feature slug of the public coverage map page (same slug the page and the admin sidebar use). */
@@ -90,7 +91,6 @@ export function buildCoverageAreaLists(regions: readonly FibreRegionRow[], tower
 
 let cache: { at: number; options: CoverageAreaOptions } | null = null;
 let lastFailedAt: number | null = null;
-const ENABLED_CHECK_TIMEOUT_MS = 2000;
 
 /** For tests: forget the cached list and the last failure. */
 export function resetCoverageAreaCache(): void {
@@ -130,6 +130,8 @@ export async function listCoverageAreaOptions(): Promise<CoverageAreaOptions> {
 
   const options: CoverageAreaOptions = { ...buildCoverageAreaLists(regions, towerRows), coverageEnabled: feature?.enabled === true };
   cache = { at: Date.now(), options };
+  // A read that outlasted the time limit but did succeed: the list is good again.
+  lastFailedAt = null;
   return options;
 }
 
@@ -141,19 +143,10 @@ export async function listCoverageAreaOptions(): Promise<CoverageAreaOptions> {
  */
 export async function isCoverageMapEnabled(): Promise<boolean> {
   if (lastFailedAt !== null && Date.now() - lastFailedAt < COVERAGE_AREAS_CACHE_MS) return false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const slow = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Coverage map check timed out")), ENABLED_CHECK_TIMEOUT_MS);
-    });
-    const pending = listCoverageAreaOptions();
-    // If the timeout wins, the read may still fail later: that must not be an unhandled rejection.
-    pending.catch(() => undefined);
-    return (await Promise.race([pending, slow])).coverageEnabled;
+    return (await withinCoverageTimeout(listCoverageAreaOptions())).coverageEnabled;
   } catch {
     lastFailedAt = Date.now();
     return false;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
 }

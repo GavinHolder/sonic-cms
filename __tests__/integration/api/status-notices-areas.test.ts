@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { UserRole } from '@prisma/client'
 import { generateAccessToken } from '@/lib/auth'
@@ -24,6 +24,7 @@ vi.mock('@/lib/audit-log', () => ({ auditLog: vi.fn(async () => undefined) }))
 // The coverage map list comes from the database: a fixed list (or a failure) here.
 const coverage = vi.hoisted(() => ({
   fail: false,
+  hang: false,
   options: {
     fibre: [{ id: 'r1', name: 'Northfield', group: 'Provider A' }, { id: 'r2', name: 'Southgate', group: '' }],
     towers: [{ id: 't1', name: 'Hilltop tower' }],
@@ -32,6 +33,7 @@ const coverage = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/coverage-areas', () => ({
   listCoverageAreaOptions: vi.fn(async () => {
+    if (coverage.hang) return new Promise<never>(() => undefined)
     if (coverage.fail) throw new Error('db down: secret-connection-string')
     return coverage.options
   }),
@@ -39,6 +41,8 @@ vi.mock('@/lib/coverage-areas', () => ({
 
 import { GET as areasGET } from '@/app/api/status-notices/areas/route'
 import { POST as createPOST } from '@/app/api/status-notices/route'
+import { listCoverageAreaOptions } from '@/lib/coverage-areas'
+import { COVERAGE_READ_TIMEOUT_MS } from '@/lib/coverage-timeout'
 
 const BASE = 'http://localhost/api/status-notices'
 
@@ -61,6 +65,12 @@ beforeEach(() => {
   store.writes = 0
   store.seq = 0
   coverage.fail = false
+  coverage.hang = false
+  vi.mocked(listCoverageAreaOptions).mockClear()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('GET /api/status-notices/areas', () => {
@@ -138,5 +148,33 @@ describe('POST /api/status-notices with places', () => {
     expect(picked.status).toBe(400)
     expect((await picked.json()).error.message).toBe('The coverage map could not be read. Remove the chosen areas and towers, or try again.')
     expect(store.writes).toBe(1)
+  })
+
+  it.each([
+    ['no placeIds', { ...VALID }],
+    ['empty placeIds', { ...VALID, area: 'Riverside', placeIds: { fibre: [], towers: [] } }],
+  ])('%s: posts without reading the coverage map at all', async (_label, body) => {
+    coverage.hang = true
+    const res = await post(body)
+    expect(res.status).toBe(201)
+    expect(listCoverageAreaOptions).not.toHaveBeenCalled()
+    expect(store.writes).toBe(1)
+  })
+
+  it('a coverage map read that hangs is refused at the time limit, nothing written', async () => {
+    vi.useFakeTimers()
+    coverage.hang = true
+    let res: Response | undefined
+    const pending = post({ ...VALID, placeIds: { fibre: ['r1'] } }).then((r) => { res = r })
+
+    await vi.advanceTimersByTimeAsync(COVERAGE_READ_TIMEOUT_MS - 1)
+    expect(res).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    await pending
+
+    expect(res?.status).toBe(400)
+    expect((await res!.json()).error.message).toBe('The coverage map could not be read. Remove the chosen areas and towers, or try again.')
+    expect(listCoverageAreaOptions).toHaveBeenCalledTimes(1)
+    expect(store.writes).toBe(0)
   })
 })

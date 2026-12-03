@@ -17,6 +17,7 @@ import {
   resetCoverageAreaCache,
   type FibreRegionRow,
 } from '@/lib/coverage-areas'
+import { COVERAGE_READ_TIMEOUT_MS } from '@/lib/coverage-timeout'
 
 type Mock = ReturnType<typeof vi.fn>
 const db = prisma as unknown as {
@@ -147,5 +148,36 @@ describe('isCoverageMapEnabled — never throws', () => {
     expect(await isCoverageMapEnabled()).toBe(false)
     expect(await isCoverageMapEnabled()).toBe(false)
     expect(db.clientFeature.findUnique).toHaveBeenCalledTimes(1)
+  })
+
+  it('a slow read that succeeds after the time limit clears the failure mark', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish: (row: { enabled: boolean }) => void = () => undefined
+      db.clientFeature.findUnique.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+      const first = isCoverageMapEnabled()
+      await vi.advanceTimersByTimeAsync(COVERAGE_READ_TIMEOUT_MS)
+      expect(await first).toBe(false)
+
+      finish({ enabled: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await isCoverageMapEnabled()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a read that times out and never finishes stays off for the cache time', async () => {
+    vi.useFakeTimers()
+    try {
+      db.clientFeature.findUnique.mockReturnValueOnce(new Promise(() => undefined))
+      const first = isCoverageMapEnabled()
+      await vi.advanceTimersByTimeAsync(COVERAGE_READ_TIMEOUT_MS)
+      expect(await first).toBe(false)
+      expect(await isCoverageMapEnabled()).toBe(false)
+      expect(db.clientFeature.findUnique).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

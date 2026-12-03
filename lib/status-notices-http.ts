@@ -17,8 +17,15 @@ export const MAX_BODY_BYTES = 16 * 1024;
 
 export type ParsedBody<T> = { ok: true; data: T } | { ok: false; response: NextResponse };
 
-/** Read and validate a JSON body. Every failure is a 400 with a plain message. */
-export async function readValidBody<S extends z.ZodType>(request: NextRequest, schema: S): Promise<ParsedBody<z.infer<S>>> {
+/**
+ * Read and validate a JSON body. Every failure is a 400 with a plain message.
+ * `schema` may be a function of the parsed JSON, for a schema that depends on
+ * what was sent (it must not throw).
+ */
+export async function readValidBody<S extends z.ZodType>(
+  request: NextRequest,
+  schema: S | ((json: unknown) => Promise<S>),
+): Promise<ParsedBody<z.infer<S>>> {
   // Refused on the declared Content-Length first, then by a capped streamed read.
   const text = await readCappedText(request, MAX_BODY_BYTES, true).catch(() => null);
   if (text === null) {
@@ -30,7 +37,7 @@ export async function readValidBody<S extends z.ZodType>(request: NextRequest, s
   } catch {
     return { ok: false, response: errorResponse("VALIDATION_ERROR", "The request could not be read.", 400) };
   }
-  const parsed = schema.safeParse(json);
+  const parsed = (typeof schema === "function" ? await schema(json) : schema).safeParse(json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const field = issue?.path.length ? String(issue.path[0]) : undefined;

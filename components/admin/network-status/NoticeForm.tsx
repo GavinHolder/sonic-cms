@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   FIBRE_SERVICE_KEY,
   GENERAL_SERVICE,
@@ -89,14 +89,17 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
   const [places, setPlaces] = useState<PlacesLoad>({ isLoading: true, isError: false, choices: NO_CHOICES });
   const loaded = (choices: PlaceChoices | null): PlacesLoad =>
     choices === null ? { isLoading: false, isError: true, choices: NO_CHOICES } : { isLoading: false, isError: false, choices };
+  const unmounted = useRef(false);
   useEffect(() => {
+    unmounted.current = false;
     let cancelled = false;
     void fetchPlaceChoices().then((choices) => { if (!cancelled) setPlaces(loaded(choices)); });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; unmounted.current = true; };
   }, []);
   const retryPlaces = useCallback(async () => {
     setPlaces({ isLoading: true, isError: false, choices: NO_CHOICES });
-    setPlaces(loaded(await fetchPlaceChoices()));
+    const choices = await fetchPlaceChoices();
+    if (!unmounted.current) setPlaces(loaded(choices));
   }, []);
 
   const fibreOptions = useMemo(() => fibreGroups(places.choices), [places.choices]);

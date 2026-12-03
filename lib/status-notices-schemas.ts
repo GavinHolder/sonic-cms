@@ -78,6 +78,13 @@ const placeIdFields = z.object(
   { error: "The chosen places could not be read." },
 );
 
+/** Whether a raw request body asks for at least one fibre area or tower (so the coverage map list is needed). */
+export function bodyHasPlaceIds(raw: unknown): boolean {
+  if (!isRecord(raw) || !isRecord(raw.placeIds)) return false;
+  const { fibre, towers } = raw.placeIds;
+  return (Array.isArray(fibre) && fibre.length > 0) || (Array.isArray(towers) && towers.length > 0);
+}
+
 export type PlacesCheck = { ok: true; places: NoticePlaces } | { ok: false; reason: string };
 
 /**
