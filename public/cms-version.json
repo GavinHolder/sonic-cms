@@ -1,12 +1,12 @@
 {
-  "version": "1.82.1",
+  "version": "1.83.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
-    "features": [],
-    "bugfixes": [
-      "Telegram status bot: messages no longer fail after the connection has been idle"
+    "features": [
+      "Network status: updates now show under their incident with an UPDATE badge and time, on the status page, in the admin list and in the Telegram bot"
     ],
+    "bugfixes": [],
     "breaking": []
   }
 }

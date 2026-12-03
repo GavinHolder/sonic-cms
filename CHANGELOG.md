@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.83.0 — Incident update threads
+
+### Added
+- Status page: a staff-written incident now shows its first message at the top and every later message underneath on a timeline, each with an UPDATE badge and its time. The closing message has a RESOLVED badge.
+- The card header shows how many updates there are and when the incident was opened.
+- Long incidents stay short: the two newest updates show (one on resolved incidents) with "Show N earlier updates" for the rest. An opened incident stays open when the page refreshes.
+- Admin, Network Status Updates: the same layout, with every message shown and its Edit link. "Add follow-up" is now "Add update" and opens a box inside the incident, so it is clear the update is added to that incident and does not create a new post.
+- Telegram bot: the newest message of an incident is labelled UPDATE; the first message is shown as "Opened" with its time.
+
+### Unchanged
+- Incidents reported only by monitoring look the same as before. Nothing about how notices are stored or sent to browsers has changed.
+
+---
+
 ## [2026-12-03] v1.82.1 — Telegram bot connection fix
 
 ### Fixed
