@@ -12,6 +12,7 @@ import { readCappedText } from "@/lib/capped-body";
 import { isBlockedIp } from "@/lib/safe-webhook";
 import { readNavbarConfig } from "@/lib/navbar-config-server";
 import { readStatusNotices } from "@/lib/status-notices-server";
+import { persistFeedIncidents } from "@/lib/status-feed-incidents";
 import { toPublicNotices } from "@/lib/status-notices";
 import { buildBanner, readSiteNoticeSettings } from "@/lib/site-notices";
 import {
@@ -116,6 +117,8 @@ async function getFeedStatus(feedUrlSetting: unknown): Promise<NetworkStatus> {
     const promise = fetchUpstreamStatus(feedUrl)
       .then((status) => {
         cache = { feedUrl, at: Date.now(), status };
+        // Kept for a later history view. Not awaited; it can never change or fail this answer.
+        persistFeedIncidents(status);
         return status;
       })
       .finally(() => {
@@ -132,10 +135,10 @@ async function getFeedStatus(feedUrlSetting: unknown): Promise<NetworkStatus> {
  * Never throws. Pass `detail: true` for the status page; the default is the
  * slim answer for the navbar button (state and services only).
  *
- * Only the feed is cached in memory. Notices are read from their file on every
- * call, so a notice that was just posted is never hidden by this cache and there
- * is nothing to invalidate; visitors see it once the 30s HTTP cache of the proxy
- * response has passed.
+ * Only the feed is cached here. Notices come from their own store on every call
+ * (lib/status-notices-server.ts: a short in-memory cache that every write updates
+ * at once), so a notice that was just posted is never hidden by this cache;
+ * visitors see it once the 30s HTTP cache of the proxy response has passed.
  */
 export async function getNetworkStatus(options: { detail?: boolean } = {}): Promise<NetworkStatusResult> {
   const config = await readNavbarConfig();

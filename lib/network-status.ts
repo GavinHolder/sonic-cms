@@ -227,9 +227,9 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-interface WallClock { year: number; month: number; day: number; hour: number; minute: number; second: number }
+export interface WallClock { year: number; month: number; day: number; hour: number; minute: number; second: number }
 
-function parseWallClock(value: string | null | undefined): WallClock | null {
+export function parseWallClock(value: string | null | undefined): WallClock | null {
   if (typeof value !== "string") return null;
   const m = TIME_PATTERN.exec(value);
   if (!m) return null;
