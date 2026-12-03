@@ -68,6 +68,18 @@ export interface NavbarConfig {
    * unchanged (byte-for-byte identical to the pre-feature default).
    */
   colorMatchTopSection?: boolean;
+  /**
+   * Network status button (opt-in, default false). When false the navbar renders
+   * no button and makes no status request. Rules live in lib/network-status.ts.
+   */
+  statusEnabled?: boolean;
+  /** Look of the status button. */
+  statusStyle?: "tag" | "pill" | "icon";
+  /**
+   * JSON feed the server reads the status from. Only a Super Admin can change it.
+   * Never sent to visitors: GET /api/navbar omits it for anonymous requests.
+   */
+  statusFeedUrl?: string;
   /** ISO timestamp of last save */
   updatedAt: string;
 }
@@ -89,5 +101,8 @@ export const defaultNavbarConfig: NavbarConfig = {
     opacity: 100,
   },
   colorMatchTopSection: false,
+  statusEnabled: false,
+  statusStyle: "tag",
+  statusFeedUrl: "",
   updatedAt: new Date().toISOString(),
 };

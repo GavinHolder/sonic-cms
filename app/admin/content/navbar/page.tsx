@@ -7,6 +7,7 @@ import { getPages } from "@/lib/page-manager";
 import type { PageType } from "@/types/page";
 import type { NavbarConfig, NavbarCtaButton } from "@/lib/navbar-config";
 import NavbarLinksEditor from "@/components/admin/NavbarLinksEditor";
+import NetworkStatusSettingsCard from "@/components/admin/NetworkStatusSettingsCard";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -544,6 +545,9 @@ export default function NavbarEditorPage() {
             </div>
           </div>
         </div>
+
+        {/* ── Network Status Indicator ─────────────────────────────────────── */}
+        <NetworkStatusSettingsCard config={config} setField={setField} />
 
         {/* ── Logo ─────────────────────────────────────────────────────────── */}
         <div className="col-12">

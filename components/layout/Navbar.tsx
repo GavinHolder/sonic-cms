@@ -8,6 +8,8 @@ import Button from "@/components/ui/Button";
 import { getSections } from "@/lib/section-manager";
 import { scrollToSection as scrollToSectionUtil } from "@/lib/navigation-utils";
 import { defaultNavbarConfig, type NavbarCtaButton } from "@/lib/navbar-config";
+import { readNavbarStatusSettings, type NavbarStatusSettings } from "@/lib/network-status";
+import NetworkStatusButton from "./NetworkStatusButton";
 
 // Map feature slug → navbar entry
 const FEATURE_ROUTES: Record<string, { label: string; href: string; icon: string }> = {
@@ -163,6 +165,8 @@ export default function Navbar() {
   // v2: the live opaque solid color currently rendered under the navbar (null =
   // transparent / gradient / image / hero → no match, render normally).
   const [matchedColor, setMatchedColor]           = useState<string | null>(null);
+  // Network status button (opt-in). Default off → nothing rendered, nothing fetched.
+  const [statusSettings, setStatusSettings] = useState<NavbarStatusSettings>(() => readNavbarStatusSettings(null));
   const toolsRef = useRef<HTMLDivElement>(null);
   const navRef   = useRef<HTMLElement>(null);
 
@@ -224,6 +228,11 @@ export default function Navbar() {
           if (typeof json?.data?.colorMatchTopSection === "boolean") {
             setColorMatchEnabled(json.data.colorMatchTopSection);
           }
+          // Opt-in network status button — keep the same object when nothing changed
+          // so this 5s poll never re-renders the navbar for it.
+          const nextStatus = readNavbarStatusSettings(json?.data);
+          setStatusSettings((prev) =>
+            prev.enabled === nextStatus.enabled && prev.style === nextStatus.style ? prev : nextStatus);
           // logoSrc empty/absent -> falls back to the site-wide logoUrl (unchanged
           // existing behaviour for anyone who never touched the Navbar Logo panel).
           if (json?.data?.logoSrc)     setNavLogoSrc(json.data.logoSrc);
@@ -493,6 +502,11 @@ export default function Navbar() {
                     {ctaConfig.text}
                   </Button>
                 </div>
+              )}
+              {/* Network status button (opt-in): last item on desktop, beside the menu button on mobile */}
+              {navbarStyleLoaded && statusSettings.enabled && (
+                <NetworkStatusButton style={statusSettings.style}
+                  barTone={colorMatchActive ? (matchTextColor === "#ffffff" ? "dark" : "light") : undefined} />
               )}
               {/* Mobile hamburger */}
               <div className="d-md-none">

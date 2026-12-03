@@ -1,0 +1,105 @@
+/* Network status button (navbar). Colours come from lib/network-status.ts via
+   --ns-on-light / --ns-on-dark set inline; this file only decides which one applies. */
+
+.btn {
+  /* Site default navbar is dark glass: use the lighter shade for text/outline. */
+  --ns-ink: var(--ns-on-dark);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  min-height: 44px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: box-shadow 150ms ease-out, transform 120ms ease-out, color 200ms ease-out,
+    border-color 200ms ease-out, background-color 200ms ease-out;
+}
+
+/* Light navbar (light theme once opaque) and light hero slides: use the dark shade. */
+:global([data-theme="light"]) :global(.navbar-scrolled) .btn,
+:global(html[data-hero-tone="light"]) :global(.navbar-transparent) .btn {
+  --ns-ink: var(--ns-on-light);
+}
+
+/* Colour-matched navbar tells us the bar's real tone; that wins over the theme. */
+.btn.btn[data-bar-tone="light"] { --ns-ink: var(--ns-on-light); }
+.btn.btn[data-bar-tone="dark"] { --ns-ink: var(--ns-on-dark); }
+
+.icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* "tag": outline + symbol + word, all in the state colour. */
+.tag {
+  padding: 0 14px 0 10px;
+  border: 2px solid var(--ns-ink);
+  color: var(--ns-ink);
+  background: transparent;
+}
+
+/* "pill" and "icon": filled with the state colour, near-white content. */
+.pill,
+.round {
+  background: var(--ns-on-light);
+  color: #fdfdfe;
+  border: 0;
+}
+.pill { padding: 0 16px 0 12px; }
+.round { width: 44px; justify-content: center; }
+
+.btn:hover,
+.btn:focus-visible {
+  color: var(--ns-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ns-ink) 30%, transparent);
+}
+.pill:hover, .pill:focus-visible,
+.round:hover, .round:focus-visible { color: #fdfdfe; }
+.btn:focus-visible {
+  outline: 2px solid var(--ns-ink);
+  outline-offset: 3px;
+}
+.btn:active { transform: translateY(1px); }
+
+/* Small screens (same breakpoint the navbar swaps links for the menu button):
+   every style keeps its own look, scaled down, with an invisible 46px tap area. */
+@media (max-width: 767.98px) {
+  .btn {
+    min-height: 34px;
+    font-size: 13px;
+    gap: 6px;
+  }
+  .btn::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+  .icon { width: 16px; height: 16px; }
+  .tag { padding: 0 11px 0 8px; border-width: 1.5px; }
+  /* The pill keeps its words; on very narrow phones they shorten with an ellipsis. */
+  .pill { padding: 0 12px 0 9px; max-width: min(46vw, 200px); }
+  .round { width: 34px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; }
+  .btn:active { transform: none; }
+}

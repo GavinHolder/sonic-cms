@@ -8,52 +8,22 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { readFile, writeFile, mkdir } from "fs/promises";
-import { existsSync } from "fs";
-import path from "path";
-import { requireRole, handleApiError } from "@/lib/api-middleware";
-import { defaultNavbarConfig, type NavbarConfig } from "@/lib/navbar-config";
-
-const DATA_DIR = path.join(process.cwd(), "data");
-const CONFIG_FILE = path.join(DATA_DIR, "navbar-config.json");
-
-async function readConfig(): Promise<NavbarConfig> {
-  try {
-    if (!existsSync(CONFIG_FILE)) {
-      return defaultNavbarConfig;
-    }
-    const raw = await readFile(CONFIG_FILE, "utf-8");
-    const parsed = JSON.parse(raw);
-    // Merge with defaults so new fields added later are always present
-    return {
-      ...defaultNavbarConfig,
-      ...parsed,
-      cta: { ...defaultNavbarConfig.cta, ...parsed.cta },
-      scrolledBackground: {
-        ...defaultNavbarConfig.scrolledBackground,
-        ...parsed.scrolledBackground,
-      },
-    };
-  } catch (error) {
-    console.error("[navbar] Failed to read config, using defaults:", error);
-    return defaultNavbarConfig;
-  }
-}
-
-async function writeConfig(config: NavbarConfig): Promise<void> {
-  if (!existsSync(DATA_DIR)) {
-    await mkdir(DATA_DIR, { recursive: true });
-  }
-  await writeFile(CONFIG_FILE, JSON.stringify(config, null, 2), "utf-8");
-}
+import { authenticate, requireRole, handleApiError, errorResponse } from "@/lib/api-middleware";
+import { hasRole } from "@/lib/auth";
+import { type NavbarConfig } from "@/lib/navbar-config";
+import { readNavbarConfig as readConfig, writeNavbarConfig as writeConfig } from "@/lib/navbar-config-server";
+import { isStatusButtonStyle, validateStatusFeedUrl } from "@/lib/network-status";
 
 /**
  * GET /api/navbar
  * Returns the current navbar configuration. No auth required.
+ * The network status feed address is only included for a signed-in admin
+ * (the editor needs it); visitors never receive it.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const config = await readConfig();
+    const saved = await readConfig();
+    const config: NavbarConfig = authenticate(request) ? saved : { ...saved, statusFeedUrl: "" };
     // No Cache-Control here previously meant browsers were free to apply their own
     // heuristic caching to this response — confirmed live: an admin saving a new
     // logoHeight showed correctly on a fresh fetch, but a browser tab that had
@@ -80,6 +50,25 @@ export async function PATCH(request: NextRequest) {
 
     const body = await request.json();
     const current = await readConfig();
+
+    // Network status feed address: the server fetches this address, so only a
+    // Super Admin may change it, and it must pass the same check used before
+    // every fetch. Sending the unchanged value back (the editor saves the whole
+    // config) is allowed for any editor.
+    let statusFeedUrl = current.statusFeedUrl ?? "";
+    if (body.statusFeedUrl !== undefined) {
+      const requested = String(body.statusFeedUrl).trim();
+      if (requested !== statusFeedUrl) {
+        if (!hasRole(user.role, "SUPER_ADMIN")) {
+          return errorResponse("FORBIDDEN", "Only a Super Admin can change the status feed address.", 403, "statusFeedUrl");
+        }
+        if (requested !== "") {
+          const checked = validateStatusFeedUrl(requested);
+          if (!checked.ok) return errorResponse("VALIDATION_ERROR", checked.reason, 400, "statusFeedUrl");
+        }
+        statusFeedUrl = requested;
+      }
+    }
 
     const updated: NavbarConfig = {
       ...current,
@@ -111,6 +100,9 @@ export async function PATCH(request: NextRequest) {
       ...(body.colorMatchTopSection !== undefined && {
         colorMatchTopSection: Boolean(body.colorMatchTopSection),
       }),
+      ...(body.statusEnabled !== undefined && { statusEnabled: body.statusEnabled === true }),
+      ...(isStatusButtonStyle(body.statusStyle) && { statusStyle: body.statusStyle }),
+      statusFeedUrl,
       updatedAt: new Date().toISOString(),
     };
 

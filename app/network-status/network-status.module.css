@@ -1,0 +1,166 @@
+/* Public status page. Always a LIGHT page: colours are local variables on the
+   wrapper, so the site's dark theme tokens never apply here and nothing here
+   leaks out to the rest of the site. */
+
+.page {
+  --ns-bg: #f6f7fa;
+  --ns-card: #fdfdfe;
+  --ns-line: #d5dae6;
+  --ns-text: #131f42;
+  --ns-muted: #3d4a6e;
+  min-height: 100vh;
+  padding: calc(var(--navbar-height, 100px) + 32px) 20px 80px;
+  background: var(--ns-bg);
+  color: var(--ns-text);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.inner {
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--ns-text);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 20px 0 32px;
+  padding: 18px 20px;
+  background: var(--ns-card);
+  border: 1px solid var(--ns-line);
+  border-left: 4px solid var(--ns-state);
+  border-radius: 10px;
+}
+.bannerIcon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  color: var(--ns-state);
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.bannerLabel {
+  display: block;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ns-text);
+}
+.bannerSub {
+  display: block;
+  font-size: 13px;
+  color: var(--ns-muted);
+}
+
+.sectionLabel {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ns-muted);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 0 0 32px;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  min-width: 0;
+  padding: 16px;
+  background: var(--ns-card);
+  border: 1px solid var(--ns-line);
+  border-radius: 10px;
+}
+.cardRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.cardName {
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ns-text);
+  overflow-wrap: anywhere;
+}
+.small {
+  font-size: 13px;
+  color: var(--ns-muted);
+}
+
+.chip {
+  flex: none;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ns-state);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 32px;
+  padding: 0;
+  list-style: none;
+}
+.incident {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 14px 16px;
+  background: var(--ns-card);
+  border: 1px solid var(--ns-line);
+  border-radius: 10px;
+}
+.incidentName {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  margin: 0 0 32px;
+  padding: 14px 16px;
+  font-size: 14px;
+  color: var(--ns-muted);
+  background: var(--ns-card);
+  border: 1px dashed var(--ns-line);
+  border-radius: 10px;
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-top: 14px;
+  font-size: 13px;
+  color: var(--ns-muted);
+  border-top: 1px solid var(--ns-line);
+}
