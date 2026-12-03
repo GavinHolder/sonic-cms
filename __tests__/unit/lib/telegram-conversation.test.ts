@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
+  COVERAGE_UNREADABLE,
   HELP_TEXT,
   MAX_BUTTON_LABEL,
+  PLACES_PER_PAGE,
   SESSION_IDLE_MS,
   converse,
   noticeButtonLabel,
@@ -12,7 +14,9 @@ import {
   type Session,
   type WriteOutcome,
 } from "@/lib/telegram/conversation";
-import { CLOSING_MESSAGES, addNoticeEntry, closeNotice, createNotice, setNoticeSchedule, type Notice, type NoticeChange } from "@/lib/status-notices";
+import { CLOSING_MESSAGES, MAX_NOTICE_PLACES, addNoticeEntry, closeNotice, createNotice, setNoticeSchedule, type Notice, type NoticeChange } from "@/lib/status-notices";
+import { resolveNoticePlaces } from "@/lib/status-notices-schemas";
+import type { CoverageAreaOptions } from "@/lib/coverage-areas";
 
 const START = Date.parse("2026-12-03T10:00:00.000Z");
 const ZONE = "Africa/Johannesburg"; // UTC+2, no clock changes
@@ -27,6 +31,9 @@ function chat() {
     replies: [] as Reply[],
     created: [] as CreateRequest[],
     failWrites: null as string | null,
+    /** The coverage map. null = it cannot be read. */
+    areas: { fibre: [], towers: [], coverageEnabled: true } as CoverageAreaOptions | null,
+    areaReads: 0,
   };
   const apply = (change: NoticeChange): WriteOutcome => {
     if (world.failWrites) return { ok: false, message: world.failWrites };
@@ -42,10 +49,18 @@ function chat() {
     newToken: () => `t${++world.seq}`,
     readNotices: async () => world.notices,
     knownServices: async () => ["Fibre", "Wireless", "Voice"],
+    coverageAreas: async () => {
+      world.areaReads += 1;
+      if (world.areas === null) throw new Error("Coverage map read timed out");
+      return world.areas;
+    },
     checkMessage: (text) => (text.trim() === "" ? { ok: false, message: "Enter a message." } : { ok: true, text: text.trim() }),
     createNotice: async (input) => {
       world.created.push(input);
-      return apply(createNotice(world.notices, input, now(), newId));
+      // The server's own lookup (the same function the admin route's schema uses).
+      const places = resolveNoticePlaces(input.placeIds, input.services, world.areas);
+      if (!places.ok) return { ok: false, message: places.reason };
+      return apply(createNotice(world.notices, { ...input, places: places.places }, now(), newId));
     },
     addEntry: async (id, text) => apply(addNoticeEntry(world.notices, id, text, now(), newId)),
     closeNotice: async (id, message) => apply(closeNotice(world.notices, id, message, now(), newId)),
@@ -74,7 +89,7 @@ function chat() {
   };
 }
 
-function seedNotice(c: ReturnType<typeof chat>, overrides: Partial<CreateRequest> = {}): Notice {
+function seedNotice(c: ReturnType<typeof chat>, overrides: Partial<Parameters<typeof createNotice>[1]> = {}): Notice {
   const change = createNotice(c.world.notices, {
     category: "outage", kind: "full", services: ["Fibre"], area: "Northfield", text: "Fibre is down.",
     scheduledStart: null, scheduledEnd: null, ...overrides,
@@ -317,7 +332,7 @@ describe("new issue", () => {
     c.world.clock = Date.parse("2026-12-03T10:05:00.000Z");
     await c.press("Post");
     expect(c.text()).toMatch(/^Posted at 3 Dec 2026, 12:05\. It is now on the network status page\./);
-    expect(c.world.created).toEqual([{ category: "outage", kind: "partial", services: ["Fibre"], area: "Northfield", text: "Some customers have no internet.", scheduledStart: null, scheduledEnd: null }]);
+    expect(c.world.created).toEqual([{ category: "outage", kind: "partial", services: ["Fibre"], area: "Northfield", placeIds: { fibre: [], towers: [] }, text: "Some customers have no internet.", scheduledStart: null, scheduledEnd: null }]);
     expect(c.world.notices).toHaveLength(1);
     expect(c.world.notices[0].createdAt).toBe("2026-12-03T10:05:00.000Z");
     expect(c.world.session?.step).toBe("menu");
@@ -383,7 +398,7 @@ describe("new issue", () => {
     await c.press("Skip");
     await c.say("Our office is closed on Monday.");
     await c.press("Post");
-    expect(c.world.created[0]).toEqual({ category: "info", kind: null, services: ["General"], area: "", text: "Our office is closed on Monday.", scheduledStart: null, scheduledEnd: null });
+    expect(c.world.created[0]).toEqual({ category: "info", kind: null, services: ["General"], area: "", placeIds: { fibre: [], towers: [] }, text: "Our office is closed on Monday.", scheduledStart: null, scheduledEnd: null });
   });
 
   it("refuses General together with specific services, and an over-long area", async () => {
@@ -515,5 +530,246 @@ describe("text from other staff is shown literally", () => {
     await c.press("Full outage");
     expect(c.text()).toContain('<a href="https://example.com">click</a> *bold* [x](https://example.com)');
     expect(c.text()).toContain("Area: <b>North</b>");
+  });
+});
+
+describe("new issue: areas and towers from the coverage map", () => {
+  const fibreAreas = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `f${i + 1}`, name: `Area ${i + 1}`, group: i % 2 === 0 ? "Openlink" : "" }));
+  const towers = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `t${i + 1}`, name: `Tower ${i + 1}` }));
+  const withMap = (fibreCount: number, towerCount: number) => {
+    c.world.areas = { fibre: fibreAreas(fibreCount), towers: towers(towerCount), coverageEnabled: true };
+  };
+  /** /new → outage → full → the given services → Done. */
+  const toAreaSteps = async (...services: string[]) => {
+    await c.say("/new");
+    await c.press("Outage");
+    await c.press("Full outage");
+    for (const service of services) await c.press(service);
+    await c.press("Done");
+  };
+
+  it("Fibre only: offers fibre areas (with their group), then the other area; the notice stores the places", async () => {
+    withMap(3, 2);
+    await toAreaSteps("Fibre");
+    expect(c.world.session?.step).toBe("newFibre");
+    expect(c.text()).toBe("Which fibre areas are affected? Tap to select, then Done.\nSelected: none");
+    expect(c.labels()).toEqual(["Openlink: Area 1", "Area 2", "Openlink: Area 3", "Done", "Skip", "Back", "Cancel"]);
+    await c.press("Area 2");
+    await c.press("Openlink: Area 1");
+    expect(c.labels()).toContain("✓ Area 2");
+    expect(c.text()).toContain("Selected: Area 2, Area 1 (2 of 20)");
+    await c.press("Done");
+    expect(c.world.session?.step).toBe("newArea"); // no tower step without Wireless
+    expect(c.text()).toMatch(/^Other area \(optional\)\./);
+    expect(c.labels()).toEqual(["Skip", "Back", "Cancel"]);
+    await c.say("Hilltop");
+    await c.say("Fibre is down.");
+    expect(c.text()).toContain("Full outage\nServices: Fibre\nFibre areas: Area 2, Area 1\nOther: Hilltop\n\nMessage:");
+    await c.press("Post");
+    expect(c.text()).toMatch(/^Posted at /);
+    expect(c.world.created[0].placeIds).toEqual({ fibre: ["f2", "f1"], towers: [] });
+    expect(c.world.notices[0].places).toEqual({ fibre: [{ id: "f2", name: "Area 2" }, { id: "f1", name: "Area 1" }], towers: [] });
+    expect(c.world.notices[0].area).toBe("Hilltop");
+    // The menu button and the notice text name the places by the shared rule.
+    expect(c.labels()[0]).toBe("Full outage • Fibre • Area 2, Area 1, Hilltop");
+    await c.press("Full outage");
+    expect(c.text()).toContain("Services: Fibre\nFibre areas: Area 2, Area 1\nOther: Hilltop");
+  });
+
+  it("Wireless only: offers towers, not fibre areas", async () => {
+    withMap(3, 2);
+    await toAreaSteps("Wireless");
+    expect(c.world.session?.step).toBe("newTowers");
+    expect(c.text()).toMatch(/^Which wireless towers are affected\?/);
+    expect(c.labels()).toEqual(["Tower 1", "Tower 2", "Done", "Skip", "Back", "Cancel"]);
+    await c.press("Tower 2");
+    await c.press("Done");
+    await c.press("Skip");
+    await c.say("Tower offline.");
+    expect(c.text()).toContain("Services: Wireless\nWireless towers: Tower 2\n\nMessage:");
+    await c.press("Post");
+    expect(c.world.notices[0].places).toEqual({ fibre: [], towers: [{ id: "t2", name: "Tower 2" }] });
+  });
+
+  it("Fibre and Wireless: fibre areas first, then towers, then the other area; Back walks them in reverse", async () => {
+    withMap(2, 2);
+    await toAreaSteps("Fibre", "Wireless");
+    expect(c.world.session?.step).toBe("newFibre");
+    await c.press("Area 2");
+    await c.press("Done");
+    expect(c.world.session?.step).toBe("newTowers");
+    await c.press("Tower 1");
+    await c.press("Done");
+    expect(c.world.session?.step).toBe("newArea");
+    const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      await c.press("Back");
+      seen.push(c.world.session?.step ?? "");
+    }
+    expect(seen).toEqual(["newTowers", "newFibre", "newServices"]);
+    // What was picked is kept when the services are confirmed again.
+    await c.press("Done");
+    expect(c.labels()).toContain("✓ Area 2");
+    await c.press("Done");
+    expect(c.labels()).toContain("✓ Tower 1");
+    await c.press("Done");
+    await c.press("Skip");
+    await c.say("Both are down.");
+    expect(c.text()).toContain("Fibre areas: Area 2\nWireless towers: Tower 1\n\nMessage:");
+    await c.press("Post");
+    expect(c.world.notices[0].places).toEqual({ fibre: [{ id: "f2", name: "Area 2" }], towers: [{ id: "t1", name: "Tower 1" }] });
+  });
+
+  it("neither Fibre nor Wireless: no pick step and the coverage map is not read", async () => {
+    withMap(3, 3);
+    await toAreaSteps("Voice");
+    expect(c.world.session?.step).toBe("newArea");
+    expect(c.world.areaReads).toBe(0);
+    await c.press("Skip");
+    await c.say("Voice is down.");
+    expect(c.text()).toContain("Services: Voice\nArea: not given");
+    await c.press("Post");
+    expect(c.world.notices[0].places).toEqual({ fibre: [], towers: [] });
+  });
+
+  it("a service that was unticked takes its picks with it", async () => {
+    withMap(2, 2);
+    await toAreaSteps("Fibre", "Wireless");
+    await c.press("Openlink: Area 1");
+    await c.press("Done");
+    await c.press("Tower 1");
+    await c.press("Back");
+    await c.press("Back");
+    await c.press("✓ Fibre");
+    await c.press("Done");
+    expect(c.world.session?.step).toBe("newTowers");
+    expect(c.world.session?.draft.fibre).toEqual([]);
+    expect(c.world.session?.draft.towers).toEqual(["t1"]);
+  });
+
+  it("pages eight at a time with Prev and Next; a selection is kept across pages", async () => {
+    withMap(19, 0);
+    await toAreaSteps("Fibre");
+    const places = () => c.labels().filter((label) => label.includes("Area "));
+    expect(places()).toHaveLength(PLACES_PER_PAGE);
+    expect(c.text()).toContain("Page 1 of 3");
+    expect(c.labels()).not.toContain("◀ Prev");
+    await c.press("Openlink: Area 1");
+    await c.press("Next");
+    expect(c.text()).toContain("Page 2 of 3");
+    expect(places()[0]).toBe("Openlink: Area 9");
+    expect(c.labels()).toContain("◀ Prev");
+    await c.press("Area 10");
+    expect(c.text()).toContain("Page 2 of 3"); // a tap stays on the page
+    await c.press("Next");
+    expect(places()).toEqual(["Openlink: Area 17", "Area 18", "Openlink: Area 19"]);
+    expect(c.labels()).not.toContain("Next ▶");
+    await c.press("◀ Prev");
+    await c.press("◀ Prev");
+    expect(c.labels()).toContain("✓ Openlink: Area 1");
+    expect(c.world.session?.draft.fibre).toEqual(["f1", "f10"]);
+  });
+
+  it("a tap toggles a place on and off; Skip clears the list", async () => {
+    withMap(3, 0);
+    await toAreaSteps("Fibre");
+    await c.press("Area 2");
+    expect(c.world.session?.draft.fibre).toEqual(["f2"]);
+    await c.press("✓ Area 2");
+    expect(c.world.session?.draft.fibre).toEqual([]);
+    expect(c.text()).toContain("Selected: none");
+    await c.press("Area 2");
+    await c.press("Skip");
+    expect(c.world.session?.step).toBe("newArea");
+    expect(c.world.session?.draft.fibre).toEqual([]);
+  });
+
+  it("typed text in a pick step is answered with 'use the buttons'", async () => {
+    withMap(3, 0);
+    await toAreaSteps("Fibre");
+    await c.say("Area 2");
+    expect(c.text()).toMatch(/^Use the buttons below\./);
+    expect(c.world.session?.step).toBe("newFibre");
+  });
+
+  it("at most 20 places per list: the 21st is refused and says so", async () => {
+    withMap(24, 0);
+    await toAreaSteps("Fibre");
+    for (let i = 0; i < MAX_NOTICE_PLACES; i++) {
+      if (i > 0 && i % PLACES_PER_PAGE === 0) await c.press("Next");
+      await c.press(i % 2 === 0 ? `Openlink: Area ${i + 1}` : `Area ${i + 1}`);
+    }
+    expect(c.world.session?.draft.fibre).toHaveLength(20);
+    expect(c.text()).toContain("Selected: Area 1, Area 2 and 18 more (20 of 20)");
+    await c.press("Openlink: Area 21");
+    expect(c.text()).toMatch(/^You can choose at most 20 fibre areas\./);
+    expect(c.world.session?.draft.fibre).toHaveLength(20);
+    await c.press("✓ Area 20"); // unticking still works at the limit
+    expect(c.world.session?.draft.fibre).toHaveLength(19);
+  });
+
+  it("the coverage map cannot be read: one plain line, then the typed area; posting still works", async () => {
+    c.world.areas = null;
+    await toAreaSteps("Fibre", "Wireless");
+    expect(c.world.session?.step).toBe("newArea");
+    expect(c.text()).toBe(`${COVERAGE_UNREADABLE}\n\nOther area (optional). Type a place that is not in the lists, or Skip.`);
+    await c.say("Northfield");
+    await c.say("Fibre is down.");
+    expect(c.text()).toContain("Services: Fibre, Wireless\nArea: Northfield");
+    await c.press("Post");
+    expect(c.text()).toMatch(/^Posted at /);
+    expect(c.world.notices[0]).toMatchObject({ area: "Northfield", places: { fibre: [], towers: [] } });
+  });
+
+  it("an empty coverage map skips the pick steps without a word", async () => {
+    withMap(0, 0);
+    await toAreaSteps("Fibre", "Wireless");
+    expect(c.world.session?.step).toBe("newArea");
+    expect(c.text()).toMatch(/^Other area \(optional\)\./);
+    withMap(0, 2); // only towers exist
+    await c.press("Back");
+    await c.press("Done");
+    expect(c.world.session?.step).toBe("newTowers");
+  });
+
+  it("a button from an earlier page is out of date and changes nothing", async () => {
+    withMap(12, 0);
+    await toAreaSteps("Fibre");
+    const stale = (c.world.replies[0].keyboard ?? []).flat().find((b) => b.text === "Area 2")?.callback_data ?? "";
+    await c.press("Next");
+    await c.pressToken(stale);
+    expect(c.text()).toMatch(/^Those buttons are out of date\./);
+    expect(c.text()).toContain("Page 2 of 2");
+    expect(c.world.session?.draft.fibre).toEqual([]);
+  });
+
+  it("button data is a short random token, never a coverage map id", async () => {
+    withMap(12, 3);
+    await toAreaSteps("Fibre", "Wireless");
+    for (const button of (c.world.replies[0].keyboard ?? []).flat()) {
+      expect(Buffer.byteLength(button.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      expect(button.callback_data).toMatch(/^t\d+$/); // the fake token source
+    }
+  });
+
+  it("a place removed from the coverage map before Post is refused and nothing is written", async () => {
+    withMap(3, 0);
+    await toAreaSteps("Fibre");
+    await c.press("Area 2");
+    await c.press("Done");
+    await c.press("Skip");
+    await c.say("Fibre is down.");
+    c.world.areas = { fibre: fibreAreas(1), towers: [], coverageEnabled: true };
+    await c.press("Post");
+    expect(c.text()).toMatch(/^Not saved\. One of the fibre areas is no longer on the coverage map\. Choose again\./);
+    expect(c.world.notices).toHaveLength(0);
+    expect(c.world.session?.step).toBe("newConfirm");
+  });
+
+  it("a notice with only a typed area still reads 'Area:' in the bot", async () => {
+    seedNotice(c, { area: "Northfield" });
+    await c.say("/status");
+    await c.press("Full outage");
+    expect(c.text()).toContain("Services: Fibre\nArea: Northfield");
   });
 });

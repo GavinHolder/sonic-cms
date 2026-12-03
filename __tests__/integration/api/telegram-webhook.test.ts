@@ -48,6 +48,20 @@ vi.mock('@/lib/status-notices-server', () => ({
 vi.mock('@/lib/network-status-fetch', () => ({
   getKnownStatusServices: vi.fn(async () => ({ names: ['Fibre', 'Wireless'], complete: true })),
 }))
+// The coverage map list (lib/coverage-areas.ts). Empty by default, so the bot offers no pick step.
+const coverage = vi.hoisted(() => ({
+  fibre: [] as Array<{ id: string; name: string; group: string }>,
+  towers: [] as Array<{ id: string; name: string }>,
+  fail: false,
+  reads: 0,
+}))
+vi.mock('@/lib/coverage-areas', () => ({
+  listCoverageAreaOptions: vi.fn(async () => {
+    coverage.reads += 1
+    if (coverage.fail) throw new Error('database unreachable')
+    return { fibre: coverage.fibre, towers: coverage.towers, coverageEnabled: true }
+  }),
+}))
 const audit = vi.hoisted(() => ({ calls: [] as Array<{ user: unknown; entry: Record<string, unknown> }> }))
 vi.mock('@/lib/audit-log', () => ({
   auditLog: vi.fn(async (_request: unknown, user: unknown, entry: Record<string, unknown>) => { audit.calls.push({ user, entry }) }),
@@ -123,6 +137,10 @@ beforeEach(() => {
   store.writes = 0
   store.reads = 0
   audit.calls = []
+  coverage.fibre = []
+  coverage.towers = []
+  coverage.fail = false
+  coverage.reads = 0
   resetBotMemory()
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
@@ -411,6 +429,89 @@ describe('webhook: linked chats', () => {
     expect(lastSent().text).toMatch(/^Not saved\. The updates could not be saved just now\./)
     expect(lastSent().text).not.toContain('disk full')
     expect(audit.calls).toEqual([])
+  })
+})
+
+describe('webhook: areas and towers from the coverage map', () => {
+  const map = () => {
+    coverage.fibre = [{ id: 'region-1', name: 'Northfield', group: 'Openlink' }, { id: 'region-2', name: 'Southgate', group: '' }]
+    coverage.towers = [{ id: 'tower-1', name: 'Hill Tower' }]
+  }
+  const toFibreStep = async () => {
+    await connect()
+    await say('/new')
+    await press('Outage')
+    await press('Full outage')
+    await press('Fibre')
+    await press('Wireless')
+    await press('Done')
+  }
+
+  it('stores the picked places as snapshots looked up by the server, through the shared create function', async () => {
+    map()
+    await toFibreStep()
+    expect((lastSent().keyboard ?? []).flat().map((b) => b.text)).toEqual(['Openlink: Northfield', 'Southgate', 'Done', 'Skip', 'Back', 'Cancel'])
+    // Button data is a random token: no coverage map id ever goes to Telegram.
+    for (const button of (lastSent().keyboard ?? []).flat()) {
+      expect(button.callback_data).not.toMatch(/region|tower/)
+      expect(Buffer.byteLength(button.callback_data, 'utf8')).toBeLessThanOrEqual(64)
+    }
+    await press('Openlink: Northfield')
+    await press('Done')
+    await press('Hill Tower')
+    await press('Done')
+    await press('Skip')
+    await say('Fibre and wireless are down.')
+    expect(lastSent().text).toContain('Services: Fibre, Wireless\nFibre areas: Northfield\nWireless towers: Hill Tower')
+    await press('Post')
+    expect(lastSent().text).toMatch(/^Posted at /)
+    expect((store.notices as Notice[])[0]).toMatchObject({
+      services: ['Fibre', 'Wireless'], area: '',
+      places: { fibre: [{ id: 'region-1', name: 'Northfield' }], towers: [{ id: 'tower-1', name: 'Hill Tower' }] },
+    })
+    expect(audit.calls.map((c) => c.entry.action)).toEqual(['create'])
+  })
+
+  it('refuses the notice when a picked place has left the coverage map, and writes nothing', async () => {
+    map()
+    await toFibreStep()
+    await press('Southgate')
+    await press('Done')
+    await press('Skip')
+    await press('Skip')
+    await say('Fibre is down.')
+    coverage.fibre = [coverage.fibre[0]]
+    await press('Post')
+    expect(lastSent().text).toMatch(/^Not saved\. One of the fibre areas is no longer on the coverage map\. Choose again\./)
+    expect(store.writes).toBe(0)
+    expect(audit.calls).toEqual([])
+  })
+
+  it('refuses the notice when the coverage map cannot be read at Post, and writes nothing', async () => {
+    map()
+    await toFibreStep()
+    await press('Southgate')
+    await press('Done')
+    await press('Skip')
+    await press('Skip')
+    await say('Fibre is down.')
+    coverage.fail = true
+    await press('Post')
+    expect(lastSent().text).toMatch(/^Not saved\. The coverage map could not be read\./)
+    expect(store.writes).toBe(0)
+  })
+
+  it('falls back to the typed area when the coverage map cannot be read, and still posts', async () => {
+    coverage.fail = true
+    await toFibreStep()
+    expect(lastSent().text).toMatch(/^The coverage map could not be read, so type the area instead\.\n\nOther area \(optional\)/)
+    await say('Northfield')
+    await say('Fibre is down.')
+    const readsBeforePost = coverage.reads
+    await press('Post')
+    expect(lastSent().text).toMatch(/^Posted at /)
+    expect(coverage.reads).toBe(readsBeforePost) // no places picked: the list is not read again
+    expect((store.notices as Notice[])[0]).toMatchObject({ area: 'Northfield', places: { fibre: [], towers: [] } })
   })
 })
 

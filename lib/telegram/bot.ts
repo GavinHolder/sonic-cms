@@ -56,6 +56,8 @@ import { getKnownStatusServices } from "@/lib/network-status-fetch";
 import { entryTextSchema, noticePatchSchema } from "@/lib/status-notices-schemas";
 import { addStatusNoticeEntry, createStatusNotice, currentCreateNoticeSchema, noticePatchAuditAction, patchStatusNotice } from "@/lib/status-notices-actions";
 import type { NoticeChange } from "@/lib/status-notices";
+import { listCoverageAreaOptions } from "@/lib/coverage-areas";
+import { withinCoverageTimeout } from "@/lib/coverage-timeout";
 import { TelegramError, answerCallbackQuery, sendMessage } from "./client";
 import { converse, isSessionExpired, type BotEvent, type ConversationDeps, type Reply, type Session, type WriteOutcome } from "./conversation";
 import { addLink, isLinked, isLinkCodeShape, redeemLinkCode } from "./link-codes";
@@ -233,10 +235,16 @@ function conversationDeps(bot: ConnectedBot, update: ParsedUpdate, request: Requ
     newToken: () => randomBytes(9).toString("base64url"),
     readNotices: readStatusNotices,
     knownServices: async () => (await getKnownStatusServices()).names,
+    // Only what the pick steps show. Rejects on a failure or after the shared time limit; the conversation then asks for typed text.
+    coverageAreas: async () => {
+      const { fibre, towers } = await withinCoverageTimeout(listCoverageAreaOptions());
+      return { fibre, towers };
+    },
     checkMessage: (text) => {
       const parsed = entryTextSchema.safeParse({ text });
       return parsed.success ? { ok: true, text: parsed.data.text } : { ok: false, message: firstIssue(parsed.error, "Enter a message.") };
     },
+    // `input.placeIds` is checked against the coverage map by the schema, exactly as for the admin form.
     createNotice: async (input) => {
       const schemaFor = await currentCreateNoticeSchema();
       const parsed = (await schemaFor(input)).safeParse(input);

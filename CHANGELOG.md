@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New optional plugin, "Telegram Status Bot" (off by default). Switch it on in the Plugin Manager, then press "Set up" on its card.
 - Setup wizard (super administrators only): create a bot with BotFather, connect it, link your Telegram account with a one-time 8-digit code, send a test message.
 - In Telegram, linked people can see open notices, add an update, mark a notice resolved or maintenance completed, change a maintenance end time, and post a new issue step by step. Every step has Back and Cancel.
+- When posting a new issue from Telegram: if Fibre is chosen the bot lists the fibre areas on the coverage map as tick buttons (8 per page, up to 20), and the towers when Wireless is chosen. "Other area (optional)" stays for a place that is not on the map. If the coverage map cannot be read, the bot asks for the area as typed text instead.
 - Status panel after setup: connection health, linked people (up to 10) with Remove, link another person, test message, timezone, replace token, disconnect.
 
 ### Security
