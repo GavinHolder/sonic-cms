@@ -17,7 +17,7 @@ import { createEntranceObserver, isEntranceVisible } from "@/lib/entrance-observ
 // source of truth also consumed by public/flexible-designer.html (see that file's
 // <script src="/flexible-render-rules.js"> and this module's own doc comment for why
 // it exists). Plain JS + hand-written flexible-render-rules.d.ts alongside it.
-import { computeSubElementStyle, computeSubElementPosition, resolveBlockZIndex, computeMultiBgLayers, resolveBgPositionCss, resolveBackgroundPosForBreakpoint, resolveBgZoomLayer, buildGradientCss, resolveLiveBackgroundBundle, computeStageFit, collectFontRequests, ensureGoogleFontLinks, FRAME_GUIDE_NAV, resolveVoltFullBleed } from "../../public/flexible-render-rules.js";
+import { computeSubElementStyle, computeSubElementPosition, resolveBlockZIndex, computeMultiBgLayers, resolveBgPositionCss, resolveBackgroundPosForBreakpoint, resolveBgOverrideForBreakpoint, resolveBgZoomLayer, buildGradientCss, resolveLiveBackgroundBundle, computeStageFit, collectFontRequests, ensureGoogleFontLinks, FRAME_GUIDE_NAV, resolveVoltFullBleed } from "../../public/flexible-render-rules.js";
 import type { BgBundle, BackgroundByBreakpoint, GradientConfig } from "../../public/flexible-render-rules.js";
 // Per-breakpoint independent layouts (2026-09-11) — shared shape-normalization/variant-
 // selection module (Task 1 of this feature). Companion to flexible-render-rules.js above;
@@ -919,7 +919,12 @@ export default function FlexibleSectionRenderer({ section }: FlexibleSectionRend
   }, []);
   // Effective background image URL — an active override wins over the section's own
   // configured bgImageUrl; null override (the default/reverted state) falls through to it.
-  const effectiveBgImageUrl = bgOverrideUrl ?? bgImageUrl;
+  // DESKTOP ONLY: override images are composed for the Desktop layout and scale badly /
+  // collide with content on smaller screens, so on tablet and mobile the override is
+  // ignored (resolveBgOverrideForBreakpoint returns null) and the section renders its own
+  // background exactly as if no message had been sent. The message is still recorded, so
+  // widening the window back to Desktop shows the override again.
+  const effectiveBgImageUrl = resolveBgOverrideForBreakpoint(bgOverrideUrl, activeBreakpointKey) ?? bgImageUrl;
 
   // Background VOLT (Volt Type = Background, Phase 1 data at content.backgroundVoltId) —
   // a volt chosen in the Background tab, drawn as a section-level background layer below.

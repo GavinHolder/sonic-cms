@@ -720,6 +720,21 @@
   }
 
   /**
+   * resolveBgOverrideForBreakpoint(overrideUrl, breakpoint) — pure function.
+   * A section template can ask for a different section background image at
+   * runtime (the "background-override" message, see FlexibleSectionRenderer.tsx).
+   * Those images are composed for the Desktop layout, so the override is
+   * honoured on "desktop" ONLY. On "tablet" and "mobile" (and any unknown
+   * breakpoint) it returns null, which means "no override": the section keeps
+   * its own configured background, exactly as if no message had been sent.
+   * A non-string or empty overrideUrl also returns null.
+   */
+  function resolveBgOverrideForBreakpoint(overrideUrl, breakpoint) {
+    if (breakpoint !== "desktop") return null;
+    return typeof overrideUrl === "string" && overrideUrl ? overrideUrl : null;
+  }
+
+  /**
    * resolveBackgroundPosForBreakpoint(backgroundPos, breakpoint, legacyX, legacyY)
    * — pure function. Picks which {x,y} pair a SECTION's own "Reposition
    * Background" drag position should use for a given breakpoint, given the
@@ -1341,6 +1356,7 @@
     computeMultiBgLayers: computeMultiBgLayers,
     resolveBgPositionCss: resolveBgPositionCss,
     resolveBackgroundPosForBreakpoint: resolveBackgroundPosForBreakpoint,
+    resolveBgOverrideForBreakpoint: resolveBgOverrideForBreakpoint,
     resolveBgZoomLayer: resolveBgZoomLayer,
     buildGradientCss: buildGradientCss,
     getUnsetBackgroundBundle: getUnsetBackgroundBundle,

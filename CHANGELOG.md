@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.83.1 — Navbar section links and phone product backgrounds
+
+### Fixed
+- Navbar: links that scroll to a section of the home page did nothing on any other page (status, coverage, policies, CMS pages). They now open the home page and scroll to that section.
+- Flexible sections: a background image supplied by a template (for example a product type's Background Image on a pricing block) now applies on desktop only. On tablet and phone the section keeps its own background, so desktop artwork no longer lands behind content on small screens.
+
+---
+
 ## [2026-12-03] v1.83.0 — Incident update threads
 
 ### Added

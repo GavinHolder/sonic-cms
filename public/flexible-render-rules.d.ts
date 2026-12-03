@@ -188,6 +188,16 @@ export function resolveBackgroundPosForBreakpoint(
 ): { x: number | null; y: number | null; zoom: number | null };
 
 /**
+ * A template's runtime background-image override ("background-override" message)
+ * is honoured on Desktop only; tablet/mobile get null ("no override"). See the
+ * doc comment in flexible-render-rules.js.
+ */
+export function resolveBgOverrideForBreakpoint(
+  overrideUrl: string | null | undefined,
+  breakpoint: "desktop" | "tablet" | "mobile"
+): string | null;
+
+/**
  * One manufactured-zoom background child layer's geometry, as CSS
  * percentages of the EXISTING (now clipping) box — see resolveBgZoomLayer's
  * doc comment in flexible-render-rules.js for the full derivation.
