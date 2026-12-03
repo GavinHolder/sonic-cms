@@ -1086,3 +1086,84 @@ model Policy {
   @@index([pageId])
   @@map("policies")
 }
+
+// ── Network status: staff notices (lib/status-notices-server.ts) ─────────────
+// Rows are never hard-deleted: delete is a soft delete, a replaced closing
+// message is kept (supersededAt) and an edited entry keeps its prior texts.
+
+model StatusNotice {
+  /// Legacy ids are imported verbatim; new ones are server UUIDs.
+  id             String    @id
+  /// Display order: reads use ORDER BY ord DESC (newest first). Never serialised.
+  ord            BigInt    @unique @default(autoincrement())
+  category       String
+  kind           String?
+  services       String[]
+  area           String    @default("")
+  /// {fibre:[{id,name}],towers:[{id,name}]}
+  places         Json
+  status         String    @default("open")
+  createdAt      DateTime
+  resolvedAt     DateTime?
+  scheduledStart DateTime?
+  scheduledEnd   DateTime?
+  /// "user:<id>" | "telegram:<chatId>" | null (not recorded)
+  authorRef      String?
+  authorName     String?
+  deletedAt      DateTime?
+  deletedBy      String?
+  entries        StatusNoticeEntry[]
+
+  @@index([status, deletedAt])
+  @@map("status_notices")
+}
+
+model StatusNoticeEntry {
+  noticeId     String
+  id           String
+  seq          Int
+  text         String
+  at           DateTime
+  closing      Boolean   @default(false)
+  /// Set on a closing message that a later close replaced: kept, never shown.
+  supersededAt DateTime?
+  /// Prior texts of an edited entry: [{text, at, authorRef, authorName}]
+  revisions    Json      @default("[]")
+  authorRef    String?
+  authorName   String?
+  notice       StatusNotice @relation(fields: [noticeId], references: [id], onDelete: Restrict)
+
+  @@id([noticeId, id])
+  @@unique([noticeId, seq])
+  @@map("status_notice_entries")
+}
+
+/// A legacy-file notice that differed from its stored row at import time.
+/// Kept verbatim for a person to look at; never applied.
+model StatusNoticeImportConflict {
+  id        String   @id @default(cuid())
+  noticeId  String
+  fileSha   String
+  fileJson  Json
+  createdAt DateTime @default(now())
+
+  @@map("status_notice_import_conflicts")
+}
+
+/// Ended incidents reported by the monitoring feed, kept from first sight on.
+model StatusFeedIncident {
+  id         String   @id @default(cuid())
+  service    String
+  serviceKey String
+  /// Wall-clock text exactly as sent by the feed.
+  startedAt  String
+  endedAt    String
+  endedUtc   DateTime
+  seconds    Int
+  dayKey     String
+  createdAt  DateTime @default(now())
+
+  @@unique([serviceKey, startedAt])
+  @@index([endedUtc])
+  @@map("status_feed_incidents")
+}
