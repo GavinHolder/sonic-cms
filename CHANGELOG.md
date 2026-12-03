@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-03] v1.84.0 — Status notices move to the database
+
+### Changed
+- Network status notices are stored in PostgreSQL (`status_notices`, `status_notice_entries`) instead of `data/status-notices.json`. The existing file is imported once on first start and left in place, read-only. Until the import has succeeded the site keeps reading the file, so a failed import can never show "no outages".
+- The public status page, website notice bar, admin list and Telegram bot behave as before.
+- Deleting a notice hides it but keeps the record. The 200-notice limit now only limits what is listed; nothing is removed.
+- Each notice and update records who posted it (admin user or Telegram chat).
+- Ended incidents from the upstream monitoring feed are kept from now on (`status_feed_incidents`).
+- A last-good copy of the notices is kept on disk so the site shows correct notices if it restarts while the database is unreachable.
+- Staff save-failure message is now "The updates could not be saved just now. Nothing was changed."
+
+### Added
+- `scripts/status-notices-export.sql`: writes the notices back out in the old file format, for rolling back to an earlier version.
+
+---
+
 ## [2026-12-03] v1.83.1 — Navbar section links and phone product backgrounds
 
 ### Fixed

@@ -1,13 +1,13 @@
 {
-  "version": "1.83.1",
+  "version": "1.84.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-03",
   "changelog": {
-    "features": [],
-    "bugfixes": [
-      "Navbar section links now work from every page: away from the home page they open the home page at that section",
-      "Product-type background images now apply on desktop only, so they no longer sit behind the product tabs on phones and tablets"
+    "features": [
+      "Network status notices are now stored in the database instead of a file, as the base for a permanent update history. Existing notices are imported automatically on first start; the public page, notice bar, admin list and Telegram bot behave as before",
+      "Deleted notices are kept on record (hidden) and the 200-notice limit no longer removes old notices; each notice records who created it"
     ],
+    "bugfixes": [],
     "breaking": []
   }
 }
