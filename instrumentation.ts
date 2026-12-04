@@ -9,6 +9,8 @@
  * 3. Scheduled SEO engine run.
  * 4. Scheduled package changes (price updates / create / delete / replace) —
  *    see lib/packages/scheduled-changes.ts.
+ * 5. Hourly clean-up of status-notice photos that were uploaded but never posted —
+ *    see lib/status-notices-media-store.ts.
  */
 
 export async function register() {
@@ -143,6 +145,19 @@ export async function register() {
       }
     } catch {
       // Silently swallow errors — instrumentation must never crash the server
+    }
+
+    // ── Task 5: Status-notice photo clean-up ──────────────────────────────────
+    // Outside the block above on purpose: it does not depend on the settings read
+    // and must still run when that fails. Runs on the first tick after a start and
+    // then once an hour (the function keeps the time itself): expires photos that
+    // were uploaded but never posted within 24 hours, removes their files, and
+    // clears upload leftovers. See lib/status-notices-media-store.ts.
+    try {
+      const { sweepNoticeMediaIfDue } = await import("@/lib/status-notices-media-store");
+      await sweepNoticeMediaIfDue();
+    } catch (err) {
+      console.error("[status-notices] Photo clean-up tick failed:", err);
     }
   }
 

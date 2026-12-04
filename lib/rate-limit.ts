@@ -51,6 +51,17 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   telegramOnce:     { max: 1,   windowSec: 3600 },  // replies sent once (group chats, cool-down notice)
   telegramOutbound: { max: 120, windowSec: 60 },    // every message the bot sends, all chats together
   telegramRefusalGlobal: { max: 20, windowSec: 60 }, // refusals to chats that are not linked, all together (own bucket, so they cannot use up telegramOutbound)
+  // Network status photos (lib/status-notices-media-upload.ts, lib/status-notices-media-live.ts).
+  noticeMedia:    { max: 40, windowSec: 600 }, // uploads per signed-in user per 10 minutes
+  noticeMedia404: { max: 60, windowSec: 60 },  // "no such photo" answers per IP per minute (bounds id guessing)
+}
+
+export type RateLimitName = keyof typeof DEFAULTS
+
+/** For callers that must be testable: their own limits and clock instead of the table and Date.now(). */
+export interface RateLimitOptions {
+  config?: RateLimitConfig
+  now?: () => number
 }
 
 function positiveInt(raw: string | undefined, fallback: number): number {
@@ -77,9 +88,23 @@ export function checkRateLimit(
 ): { allowed: true } | { allowed: false; retryAfterSec: number } {
   // Disable rate limiting in test environment
   if (process.env.NODE_ENV === 'test') return { allowed: true }
-  const config = resolveConfig(configName)
+  return checkRateLimitWith(identifier, configName)
+}
+
+/**
+ * The limiter itself, never switched off: counts one use of `identifier` and says
+ * whether it is still within the limit. checkRateLimit is this plus the "off under
+ * test" rule; a caller that has to prove its limit in a test calls this with its
+ * own `options.config` and `options.now`.
+ */
+export function checkRateLimitWith(
+  identifier: string,
+  configName: keyof typeof DEFAULTS = 'api',
+  options: RateLimitOptions = {}
+): { allowed: true } | { allowed: false; retryAfterSec: number } {
+  const config = options.config ?? resolveConfig(configName)
   const key = `${configName}:${identifier}`
-  const now = Date.now()
+  const now = (options.now ?? Date.now)()
 
   const entry = store.get(key)
   if (!entry || entry.resetAt < now) {
@@ -99,6 +124,26 @@ export function checkRateLimit(
 
   entry.count++
   return { allowed: true }
+}
+
+/**
+ * Whether `identifier` has already used up its limit, WITHOUT counting a use.
+ * For "refuse before doing the work" checks where only failures are counted.
+ */
+export function isRateLimited(
+  identifier: string,
+  configName: keyof typeof DEFAULTS,
+  options: RateLimitOptions = {}
+): boolean {
+  const config = options.config ?? resolveConfig(configName)
+  const now = (options.now ?? Date.now)()
+  const entry = store.get(`${configName}:${identifier}`)
+  return entry !== undefined && entry.resetAt >= now && entry.count >= config.max
+}
+
+/** Forget every counter of one limit (tests only). */
+export function resetRateLimit(configName: keyof typeof DEFAULTS): void {
+  for (const key of store.keys()) if (key.startsWith(`${configName}:`)) store.delete(key)
 }
 
 /**

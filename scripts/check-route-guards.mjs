@@ -42,6 +42,14 @@
  *    permissions problem can never turn into a silent pass.
  *  - Zero route files       -> the CLI exits non-zero (wrong root / moved app dir), never PASS.
  *
+ * SAME-ORIGIN RULE: a handler listed in SAME_ORIGIN_REQUIRED must, in the two statements
+ * straight after its guard check, also run
+ *     const Y = requireSameOrigin(request);
+ *     if (Y instanceof Response | NextResponse) return Y;
+ * (requireSameOrigin imported from lib/api-middleware). Without it the handler is reported
+ * as a violation, and it cannot be allowlisted away: a listed handler that is not guarded at
+ * all is a violation too.
+ *
  * CLI:  node scripts/check-route-guards.mjs [--no-allowlist] [--all] [rootDir]
  *   --no-allowlist  ignore BASELINE_ALLOWLIST (lists every unguarded handler)
  *   --all           also list guarded handlers
@@ -63,6 +71,7 @@ const GUARD_MODULES = {
   requireAuth: /(^|\/)api-middleware$/,
   resolveVolt3DUser: /(^|\/)volt-3d-auth$/,
 };
+const SAME_ORIGIN_GUARD = { name: "requireSameOrigin", module: /(^|\/)api-middleware$/ };
 const RESPONSE_CLASSES = new Set(["Response", "NextResponse"]);
 const BODY_READERS = new Set(["json", "formData", "text", "arrayBuffer", "blob"]);
 const ALWAYS_RISKY_IDENTIFIERS = new Set(["prisma", "fetch"]);
@@ -94,6 +103,15 @@ export const BASELINE_ALLOWLIST = Object.freeze({
   // ── Known-broken guards (fail CLOSED, not open). Phase 2 fix. ──
   "app/api/gbp/locations/route.ts#PATCH": "Inverted guard `if (e) return e`: requireRole returns the JWT payload on success, so the handler body is unreachable for everyone (fails closed). Phase 2 fix.",
   "app/api/gbp/posts/route.ts#POST": "Inverted guard `if (e) return e`: requireRole returns the JWT payload on success, so the handler body is unreachable for everyone (fails closed). Phase 2 fix.",
+});
+
+/**
+ * Handlers that take a file from a signed-in browser with the session cookie alone: they must
+ * also prove the request came from the admin site itself (see SAME-ORIGIN RULE above).
+ * Key = `<repo-relative path>#<METHOD>`.
+ */
+export const SAME_ORIGIN_REQUIRED = Object.freeze({
+  "app/api/media/upload/notice/route.ts#POST": "Network status photo upload: raw request body, authenticated by the SameSite=Lax session cookie only.",
 });
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -158,6 +176,7 @@ function unwrap(expr) {
 /** Import bookkeeping: which local names are real guards, and which are fs/prisma bindings. */
 function collectImports(sf) {
   const guardLocals = new Set();
+  const sameOriginLocals = new Set();
   const riskyLocals = new Set(ALWAYS_RISKY_IDENTIFIERS);
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
@@ -179,9 +198,10 @@ function collectImports(sf) {
       if (isFs || isPrisma) riskyLocals.add(el.name.text);
       const re = GUARD_MODULES[imported];
       if (re && re.test(spec)) guardLocals.add(el.name.text);
+      if (imported === SAME_ORIGIN_GUARD.name && SAME_ORIGIN_GUARD.module.test(spec)) sameOriginLocals.add(el.name.text);
     }
   }
-  return { guardLocals, riskyLocals, sf };
+  return { guardLocals, sameOriginLocals, riskyLocals, sf };
 }
 
 function isFunctionLike(n) {
@@ -312,15 +332,21 @@ function isNonConstGuardBinding(stmt, ctx) {
   });
 }
 
-function guardBindingName(stmt, ctx) {
-  if (!ts.isVariableStatement(stmt)) return null;
+function guardBindingName(stmt, ctx, locals = ctx.guardLocals) {
+  if (!stmt || !ts.isVariableStatement(stmt)) return null;
   const list = stmt.declarationList;
   if ((list.flags & ts.NodeFlags.Const) === 0 || list.declarations.length !== 1) return null;
   const decl = list.declarations[0];
   if (!ts.isIdentifier(decl.name) || !decl.initializer) return null;
   const call = unwrap(decl.initializer);
   if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return null;
-  return ctx.guardLocals.has(call.expression.text) ? decl.name.text : null;
+  return locals.has(call.expression.text) ? decl.name.text : null;
+}
+
+/** `const Y = requireSameOrigin(...)` then `if (Y instanceof Response|NextResponse) return Y;` at stmts[at], stmts[at + 1]. */
+function hasSameOriginCheck(stmts, at, ctx) {
+  const name = guardBindingName(stmts[at], ctx, ctx.sameOriginLocals);
+  return name !== null && !!stmts[at + 1] && isGuardCheck(stmts[at + 1], name);
 }
 
 function returnsIdentifier(stmt, name) {
@@ -360,7 +386,7 @@ function containsGuardCall(node, ctx) {
  * Decide whether one handler function is guarded.
  * @returns {{ guarded: boolean, reason?: string }}
  */
-function analyzeHandler(fn, ctx) {
+function analyzeHandler(fn, ctx, needsSameOrigin = false) {
   const body = fn.body.statements;
   const levels = [{ stmts: body, outerBefore: [] }];
   const tries = body.filter((s) => ts.isTryStatement(s));
@@ -389,6 +415,13 @@ function analyzeHandler(fn, ctx) {
       if (!next || !isGuardCheck(next, name)) {
         reason = `guard result \`${name}\` is not followed by \`if (${name} instanceof Response|NextResponse) return ${name}\``;
         continue;
+      }
+      if (needsSameOrigin && !hasSameOriginCheck(stmts, i + 2, ctx)) {
+        return {
+          guarded: false,
+          sameOriginMissing: true,
+          reason: "same-origin check missing: the guard must be followed at once by `const o = requireSameOrigin(request); if (o instanceof NextResponse) return o;`",
+        };
       }
       return { guarded: true };
     }
@@ -460,7 +493,7 @@ function mutatingExports(sf) {
   return found;
 }
 
-function analyzeFile(rootDir, absPath) {
+function analyzeFile(rootDir, absPath, sameOriginRequired) {
   const text = fs.readFileSync(absPath, "utf8");
   const sf = ts.createSourceFile(absPath, text, ts.ScriptTarget.Latest, true, scriptKindFor(absPath));
   const rel = path.relative(rootDir, absPath).split(path.sep).join("/");
@@ -492,8 +525,10 @@ function analyzeFile(rootDir, absPath) {
   return mutatingExports(sf).map(({ method, fn, problem }) => {
     const key = `${rel}#${method}`;
     if (problem) return { key, file: rel, method, guarded: false, reason: problem };
-    const res = analyzeHandler(fn, ctx);
-    return { key, file: rel, method, guarded: res.guarded, reason: res.reason };
+    const needsSameOrigin = Object.prototype.hasOwnProperty.call(sameOriginRequired, key);
+    const res = analyzeHandler(fn, ctx, needsSameOrigin);
+    // A handler under the same-origin rule can never be excused by the allowlist.
+    return { key, file: rel, method, guarded: res.guarded, reason: res.reason, noAllowlist: needsSameOrigin };
   });
 }
 
@@ -503,7 +538,8 @@ function analyzeFile(rootDir, absPath) {
  * Scan every route file under `<rootDir>/app`.
  *
  * @param {string} rootDir repo root (contains app/)
- * @param {{ allowlist?: Record<string,string> }} [opts] defaults to BASELINE_ALLOWLIST
+ * @param {{ allowlist?: Record<string,string>, sameOriginRequired?: Record<string,string> }} [opts]
+ *   default to BASELINE_ALLOWLIST and SAME_ORIGIN_REQUIRED
  * @returns {{
  *   files: number,
  *   handlers: Array<{ key: string, file: string, method: string, status: "guarded"|"allowlisted"|"violation", reason?: string }>,
@@ -511,13 +547,13 @@ function analyzeFile(rootDir, absPath) {
  *   stale: Array<{ key: string, why: string }>
  * }}
  */
-export function scanRoutes(rootDir, { allowlist = BASELINE_ALLOWLIST } = {}) {
+export function scanRoutes(rootDir, { allowlist = BASELINE_ALLOWLIST, sameOriginRequired = SAME_ORIGIN_REQUIRED } = {}) {
   const files = walkRouteFiles(rootDir);
   const handlers = [];
   for (const file of files) {
-    for (const h of analyzeFile(rootDir, file)) {
+    for (const h of analyzeFile(rootDir, file, sameOriginRequired)) {
       if (h.guarded) handlers.push({ ...h, status: "guarded" });
-      else if (Object.prototype.hasOwnProperty.call(allowlist, h.key)) {
+      else if (!h.noAllowlist && Object.prototype.hasOwnProperty.call(allowlist, h.key)) {
         handlers.push({ ...h, status: "allowlisted", reason: allowlist[h.key] });
       } else handlers.push({ ...h, status: "violation" });
     }
