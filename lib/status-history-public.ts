@@ -140,9 +140,9 @@ export function blipsTitle(row: PublicBlipsRow): string {
   return `${row.service}: ${count} brief ${count === 1 ? "interruption" : "interruptions"}`;
 }
 
-/** "Each under 5 minutes and restored by itself." */
+/** "Each lasted under 5 minutes." (says nothing about how the service came back). */
 export function blipsSummary(row: PublicBlipsRow): string {
-  return `${row.items.length === 1 ? "Under" : "Each under"} ${row.limitMinutes} minutes and restored by itself.`;
+  return `${row.items.length === 1 ? "Lasted" : "Each lasted"} under ${row.limitMinutes} minutes.`;
 }
 
 /** The words on the button that shows or hides the times of a group. */

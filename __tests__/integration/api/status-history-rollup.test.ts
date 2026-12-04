@@ -281,8 +281,8 @@ describe('reading a group on the page', () => {
     const single: PublicBlipsRow = { ...row, items: row.items.slice(0, 1) }
     expect(blipsTitle(row)).toBe('Fibre: 2 brief interruptions')
     expect(blipsTitle(single)).toBe('Fibre: 1 brief interruption')
-    expect(blipsSummary(row)).toBe('Each under 5 minutes and restored by itself.')
-    expect(blipsSummary(single)).toBe('Under 5 minutes and restored by itself.')
+    expect(blipsSummary(row)).toBe('Each lasted under 5 minutes.')
+    expect(blipsSummary(single)).toBe('Lasted under 5 minutes.')
     expect([blipsToggleLabel(row, false), blipsToggleLabel(row, true)]).toEqual(['Show all 2 times', 'Hide times'])
     expect([blipsToggleLabel(single, false), blipsToggleLabel(single, true)]).toEqual(['Show the time', 'Hide the time'])
     expect(row.items.map(blipLine)).toEqual(['10:59 · 1 min', '08:58 · under 1 min'])

@@ -110,7 +110,8 @@ describe('roll-up on: what the Resolved tab draws', () => {
     // Today: the notice, the 30 minute incident, and one group each for Fibre and Wireless.
     expect(html).toContain('>4 entries</span>')
     expect(html).toContain('Fibre: 2 brief interruptions')
-    expect(html).toContain('Each under 5 minutes and restored by itself.')
+    expect(html).toContain('Each lasted under 5 minutes.')
+    expect(html).not.toContain('by itself')
     expect(html).toContain('Wireless: 1 brief interruption')
     expect(html).toContain('Core: 1 brief interruption')
     // 299 seconds in a group of "under 5 minutes" reads 4 min, not a rounded-up 5.
