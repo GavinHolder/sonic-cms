@@ -22,7 +22,11 @@ import {
 } from "@/lib/network-status";
 import { useNetworkStatus } from "@/components/layout/useNetworkStatus";
 import LocalTime, { useHydrated } from "@/components/network-status/LocalTime";
+import { areaBadges } from "@/lib/status-notices";
+import { maintenanceWindow } from "@/lib/maintenance-window";
+import AreaBadges from "./AreaBadges";
 import IncidentThread from "./IncidentThread";
+import MaintenanceBand from "./MaintenanceBand";
 import ResolvedHistory from "./ResolvedHistory";
 import { useResolvedHistory } from "./useResolvedHistory";
 import styles from "./network-status.module.css";
@@ -54,33 +58,43 @@ function IncidentCard({ card, expanded, onToggle }: IncidentCardProps) {
   const planned = card.window;
   const thread = card.thread;
   const updateCount = thread === null ? "" : updateCountLabel(thread.updates.length);
+  // A maintenance card with no phase is one that has ended (see placeNotice in lib/network-status).
+  const ended = card.phaseLabel === null;
+  // Whether the window can be drawn does not depend on the time, so the server and the browser agree.
+  const banded = planned !== null && maintenanceWindow({ start: planned.start, end: planned.end, now: 0, status: "ended" }) !== null;
   return (
     <article className={styles.card}>
-      <header className={styles.cardHead}>
-        <h3 className={styles.cardTitle}>{card.title}</h3>
-        <p className={styles.stateLine} style={toneColour(card.tone)}>
-          <Icon symbol={card.symbol} />
-          {card.stateLine}
-        </p>
-        {(card.phaseLabel !== null || planned !== null) && (
-          <p className={styles.window}>
-            {card.phaseLabel}
-            {hydrated && planned !== null && (
-              <>
-                {card.phaseLabel !== null && " · "}
-                {planned.start !== null && <>From <LocalTime iso={planned.start} format="short" /></>}
-                {planned.end !== null && <>{planned.start !== null ? " to " : "Until "}<LocalTime iso={planned.end} format="short" /></>}
-              </>
-            )}
+      <header className={`${styles.cardHead} ${styles.cardHeadSplit}`}>
+        <div className={styles.cardHeadMain}>
+          <h3 className={styles.cardTitle}>{card.title}</h3>
+          <p className={styles.stateLine} style={toneColour(card.tone)}>
+            <Icon symbol={card.symbol} />
+            {card.stateLine}
           </p>
-        )}
-        {thread !== null && (
-          <p className={styles.threadMeta}>
-            {updateCount}
-            {hydrated && <>{updateCount !== "" ? " · opened " : "Opened "}<LocalTime iso={thread.opening.at} /></>}
-          </p>
-        )}
+          {(card.phaseLabel !== null || (planned !== null && !banded)) && (
+            <p className={styles.window}>
+              {card.phaseLabel}
+              {hydrated && planned !== null && !banded && (
+                <>
+                  {card.phaseLabel !== null && " · "}
+                  {planned.start !== null && <>From <LocalTime iso={planned.start} format="short" /></>}
+                  {planned.end !== null && <>{planned.start !== null ? " to " : "Until "}<LocalTime iso={planned.end} format="short" /></>}
+                </>
+              )}
+            </p>
+          )}
+          {thread !== null && (
+            <p className={styles.threadMeta}>
+              {updateCount}
+              {hydrated && <>{updateCount !== "" ? " · opened " : "Opened "}<LocalTime iso={thread.opening.at} /></>}
+            </p>
+          )}
+        </div>
+        <AreaBadges badges={areaBadges(card.where)} />
       </header>
+      {planned !== null && banded && (
+        <MaintenanceBand start={planned.start} end={planned.end} ended={ended} underWay={card.tone === "warn"} />
+      )}
       <div className={styles.cardBody}>
         {/* A staff-written notice shows as a thread; an incident from monitoring alone keeps its single message. */}
         {thread !== null ? <IncidentThread thread={thread} expanded={expanded} onToggle={onToggle} /> : card.entries.map((entry, i) => (
@@ -91,19 +105,6 @@ function IncidentCard({ card, expanded, onToggle }: IncidentCardProps) {
             <p className={styles.entryText}>{entry.text}</p>
           </div>
         ))}
-        {/* A div on purpose: the site styles every <section> as a full-screen snap section. */}
-        {card.where.length > 0 && (
-          <div className={styles.where}>
-            {card.where.map((row) => (
-              <div className={styles.whereRow} key={row.label}>
-                <span className={styles.whereLabel}>{row.label}</span>
-                <ul className={styles.tags}>
-                  {row.names.map((name, i) => <li className={styles.tag} key={`${i}-${name}`}>{name}</li>)}
-                </ul>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     </article>
   );
