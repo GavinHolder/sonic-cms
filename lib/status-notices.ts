@@ -197,6 +197,8 @@ type PlaceSource = { area: string; places?: NoticePlaces };
 
 /** The label of the towers row. areaBadges reads it to tell a tower from an area. */
 const TOWER_ROW_LABEL = "Wireless towers";
+/** The label of the free-text row. areaBadges reads it too: free text is shown in full, never cut. */
+const OTHER_ROW_LABEL = "Other";
 
 /**
  * THE one rule for "where is this notice about": the rows shown under a notice,
@@ -207,13 +209,13 @@ export function noticePlaceRows(notice: PlaceSource): NoticePlaceRow[] {
   const rows: NoticePlaceRow[] = [
     { label: "Fibre areas", names: (notice.places?.fibre ?? []).map((p) => p.name) },
     { label: TOWER_ROW_LABEL, names: (notice.places?.towers ?? []).map((p) => p.name) },
-    { label: "Other", names: notice.area !== "" ? [notice.area] : [] },
+    { label: OTHER_ROW_LABEL, names: notice.area !== "" ? [notice.area] : [] },
   ];
   return rows.filter((row) => row.names.length > 0);
 }
 
-/** One badge in a card header: a wireless tower, or an area (a fibre area or the free-text other area). */
-export interface AreaBadge { kind: "area" | "tower"; name: string }
+/** One badge in a card header: a fibre area or a wireless tower from the coverage map, or the free-text other area. */
+export interface AreaBadge { kind: "area" | "tower" | "other"; name: string }
 
 /** Badges shown in a card header before "+N more" is pressed. */
 export const AREA_BADGES_SHOWN = 3;
@@ -221,7 +223,10 @@ export const AREA_BADGES_SHOWN = 3;
 /** The badges for a notice's place rows (see noticePlaceRows), in the same order. */
 export function areaBadges(rows: readonly NoticePlaceRow[]): AreaBadge[] {
   return rows.flatMap((row) =>
-    row.names.map((name): AreaBadge => ({ kind: row.label === TOWER_ROW_LABEL ? "tower" : "area", name })),
+    row.names.map((name): AreaBadge => ({
+      kind: row.label === TOWER_ROW_LABEL ? "tower" : row.label === OTHER_ROW_LABEL ? "other" : "area",
+      name,
+    })),
   );
 }
 
@@ -234,14 +239,19 @@ function joinServices(services: readonly string[]): string {
 /**
  * The heading of a status PAGE card whose places show as badges (see areaBadges):
  * the services and the type, since the place is already in the badges.
- * "Fibre and Wireless outage", "Planned maintenance", "Emergency maintenance";
- * an information notice reads as its services. Every other heading of a notice
- * (notice bar, admin, Telegram) is noticeTitle, which is not changed by this.
+ * "Fibre and Wireless outage", "Planned maintenance", "Emergency maintenance",
+ * "Information • Fibre, Voice" (worded like the state line). A "General" notice,
+ * or one with no service, reads as the plain label: "Outage", "Information".
+ * Every other heading of a notice (notice bar, admin, Telegram) is noticeTitle,
+ * which is not changed by this.
  */
-export function badgedCardTitle(notice: { services: readonly string[]; category: NoticeCategory; kind: NoticeKind | null }): string {
+export function badgedCardTitle(notice: { services: string[]; category: NoticeCategory; kind: NoticeKind | null }): string {
   if (notice.category === "maintenance") return noticeTypeLabel(notice);
-  const services = joinServices(notice.services);
-  return notice.category === "outage" ? `${services} ${NOTICE_CATEGORY_LABELS.outage.toLowerCase()}` : services;
+  const label = NOTICE_CATEGORY_LABELS[notice.category];
+  if (notice.services.length === 0 || isGeneralNotice(notice)) return label;
+  return notice.category === "outage"
+    ? `${joinServices(notice.services)} ${label.toLowerCase()}`
+    : `${label} • ${notice.services.join(", ")}`;
 }
 
 /** Every place name on a notice, in order: fibre areas, towers, then the other area. */

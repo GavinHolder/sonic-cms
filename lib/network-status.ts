@@ -601,6 +601,16 @@ export interface StatusCardThread {
   collapsedCount: number;
 }
 
+/**
+ * The state line of a maintenance card that shows the window band: the phase and
+ * the services ("Scheduled • Fibre", "In progress • Core"), because the card's
+ * heading already says which kind of maintenance it is. A card with no phase
+ * (ended, or not maintenance) keeps its own state line.
+ */
+export function bandStateLine(card: Pick<StatusCard, "phaseLabel" | "services" | "stateLine">): string {
+  return card.phaseLabel === null ? card.stateLine : `${card.phaseLabel} • ${card.services.join(", ")}`;
+}
+
 /** Updates shown before the visitor asks for the rest: on a current incident, and on an ended one. */
 export const THREAD_UPDATES_SHOWN_OPEN = 2;
 export const THREAD_UPDATES_SHOWN_ENDED = 1;

@@ -8,6 +8,7 @@ import {
   STATUS_TAB_EMPTY,
   STATUS_TAB_LABELS,
   STATUS_TONE_COLOURS,
+  bandStateLine,
   buildStatusView,
   cardMatchesService,
   heroColoursFor,
@@ -30,6 +31,7 @@ import MaintenanceBand from "./MaintenanceBand";
 import ResolvedHistory from "./ResolvedHistory";
 import { useResolvedHistory } from "./useResolvedHistory";
 import styles from "./network-status.module.css";
+import headStyles from "./notice-card-header.module.css";
 
 const REFRESH_SECONDS = 30;
 
@@ -58,41 +60,55 @@ function IncidentCard({ card, expanded, onToggle }: IncidentCardProps) {
   const planned = card.window;
   const thread = card.thread;
   const updateCount = thread === null ? "" : updateCountLabel(thread.updates.length);
-  // A maintenance card with no phase is one that has ended (see placeNotice in lib/network-status).
-  const ended = card.phaseLabel === null;
+  const badges = areaBadges(card.where);
+  // Only an ended notice has the "ok" look (RESOLVED_LOOK in placeNotice, lib/network-status).
+  const ended = card.tone === "ok";
   // Whether the window can be drawn does not depend on the time, so the server and the browser agree.
   const banded = planned !== null && maintenanceWindow({ start: planned.start, end: planned.end, now: 0, status: "ended" }) !== null;
+  // With the band, the state line carries the phase and merely scheduled work reads in blue, like its band.
+  const stateColour = banded && card.phaseLabel !== null && card.tone === "neutral"
+    ? ({ "--ns-state": "var(--ns-link)" } as CSSProperties)
+    : toneColour(card.tone);
+  const head = (
+    <>
+      {/* With badges the place is not repeated in the heading. */}
+      <h3 className={styles.cardTitle}>{card.badgeTitle ?? card.title}</h3>
+      <p className={styles.stateLine} style={stateColour}>
+        <Icon symbol={card.symbol} />
+        {banded ? bandStateLine(card) : card.stateLine}
+      </p>
+      {/* The band shows the phase (in the state line) and the times, so this line is only for a card without one. */}
+      {!banded && (card.phaseLabel !== null || planned !== null) && (
+        <p className={styles.window}>
+          {card.phaseLabel}
+          {hydrated && planned !== null && (
+            <>
+              {card.phaseLabel !== null && " · "}
+              {planned.start !== null && <>From <LocalTime iso={planned.start} format="short" /></>}
+              {planned.end !== null && <>{planned.start !== null ? " to " : "Until "}<LocalTime iso={planned.end} format="short" /></>}
+            </>
+          )}
+        </p>
+      )}
+      {thread !== null && (
+        <p className={styles.threadMeta}>
+          {updateCount}
+          {hydrated && <>{updateCount !== "" ? " · opened " : "Opened "}<LocalTime iso={thread.opening.at} /></>}
+        </p>
+      )}
+    </>
+  );
   return (
     <article className={styles.card}>
-      <header className={`${styles.cardHead} ${styles.cardHeadSplit}`}>
-        <div className={styles.cardHeadMain}>
-          {/* With badges the place is not repeated in the heading. */}
-          <h3 className={styles.cardTitle}>{card.badgeTitle ?? card.title}</h3>
-          <p className={styles.stateLine} style={toneColour(card.tone)}>
-            <Icon symbol={card.symbol} />
-            {card.stateLine}
-          </p>
-          {(card.phaseLabel !== null || (planned !== null && !banded)) && (
-            <p className={styles.window}>
-              {card.phaseLabel}
-              {hydrated && planned !== null && !banded && (
-                <>
-                  {card.phaseLabel !== null && " · "}
-                  {planned.start !== null && <>From <LocalTime iso={planned.start} format="short" /></>}
-                  {planned.end !== null && <>{planned.start !== null ? " to " : "Until "}<LocalTime iso={planned.end} format="short" /></>}
-                </>
-              )}
-            </p>
-          )}
-          {thread !== null && (
-            <p className={styles.threadMeta}>
-              {updateCount}
-              {hydrated && <>{updateCount !== "" ? " · opened " : "Opened "}<LocalTime iso={thread.opening.at} /></>}
-            </p>
-          )}
-        </div>
-        <AreaBadges badges={areaBadges(card.where)} />
-      </header>
+      {/* Without badges the header is exactly the plain one; the two-column layout is only for badges. */}
+      {badges.length > 0 ? (
+        <header className={`${styles.cardHead} ${headStyles.cardHeadSplit}`}>
+          <div className={headStyles.cardHeadMain}>{head}</div>
+          <AreaBadges badges={badges} />
+        </header>
+      ) : (
+        <header className={styles.cardHead}>{head}</header>
+      )}
       {planned !== null && banded && (
         <MaintenanceBand start={planned.start} end={planned.end} ended={ended} underWay={card.tone === "warn"} />
       )}

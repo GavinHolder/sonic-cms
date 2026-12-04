@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { countdownLabel, durationLabel, maintenanceWindow, maintenanceWindowText } from "@/lib/maintenance-window";
 import { AREA_BADGES_SHOWN, areaBadges, badgedCardTitle, noticePlaceRows, noticeTitle, type PublicNotice } from "@/lib/status-notices";
-import { buildStatusView, unknownStatus } from "@/lib/network-status";
+import { bandStateLine, buildStatusView, unknownStatus } from "@/lib/network-status";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -19,7 +19,10 @@ describe("maintenanceWindow — phase, countdown and progress", () => {
   it("counts down in days before the start", () => {
     expect(open(startMs - 6 * DAY - 11 * HOUR)).toEqual({ phase: "upcoming", label: "Starts in 6 days", percent: null, durationLabel: "5 hours" });
     expect(open(startMs - DAY)?.label).toBe("Starts in 1 day");
-    expect(open(startMs - 2 * DAY + MIN)?.label).toBe("Starts in 1 day");
+    expect(open(startMs - 2 * DAY)?.label).toBe("Starts in 2 days");
+    expect(open(startMs - 2 * DAY + MIN)?.label).toBe("Starts in 1 day 23 h");
+    expect(open(startMs - DAY - 5 * HOUR - 10 * MIN)?.label).toBe("Starts in 1 day 5 h");
+    expect(open(startMs - DAY - 59 * MIN)?.label).toBe("Starts in 1 day");
   });
 
   it("counts down in hours and minutes inside the last day", () => {
@@ -41,7 +44,8 @@ describe("maintenanceWindow — phase, countdown and progress", () => {
     expect(open(startMs)).toEqual({ phase: "active", label: "Ends in 5 h", percent: 0, durationLabel: "5 hours" });
     expect(open(startMs + 2 * HOUR + 20 * MIN)).toEqual({ phase: "active", label: "Ends in 2 h 40 min", percent: 47, durationLabel: "5 hours" });
     expect(open(endMs - MIN)).toMatchObject({ phase: "active", label: "Ends in 1 min", percent: 100 });
-    expect(open(endMs)).toEqual({ phase: "active", label: "Ending now", percent: 100, durationLabel: "5 hours" });
+    expect(open(endMs - 1)).toMatchObject({ phase: "active", label: "Ends in 1 min", percent: 100 });
+    expect(open(endMs)).toEqual({ phase: "active", label: "Ends in less than a minute", percent: 100, durationLabel: "5 hours" });
   });
 
   it("is overdue after the end while the notice is still open", () => {
@@ -105,7 +109,7 @@ describe("maintenanceWindow — windows that are incomplete or wrong", () => {
 
   it("a zero-length window has no duration and never divides by zero", () => {
     expect(open(startMs - MIN, START, START)).toEqual({ phase: "upcoming", label: "Starts in 1 min", percent: null, durationLabel: null });
-    expect(open(startMs, START, START)).toEqual({ phase: "active", label: "Ending now", percent: 100, durationLabel: null });
+    expect(open(startMs, START, START)).toEqual({ phase: "active", label: "Ends in less than a minute", percent: 100, durationLabel: null });
     expect(open(startMs + 1, START, START)?.phase).toBe("overdue");
   });
 
@@ -130,7 +134,10 @@ describe("countdownLabel and durationLabel — singular and plural", () => {
     expect(countdownLabel(59 * MIN + 1)).toBe("1 h");
     expect(countdownLabel(23 * HOUR + 59 * MIN)).toBe("23 h 59 min");
     expect(countdownLabel(DAY)).toBe("1 day");
+    expect(countdownLabel(DAY + HOUR)).toBe("1 day 1 h");
+    expect(countdownLabel(2 * DAY - MIN)).toBe("1 day 23 h");
     expect(countdownLabel(2 * DAY)).toBe("2 days");
+    expect(countdownLabel(3 * DAY - MIN)).toBe("2 days");
   });
 
   it("duration", () => {
@@ -157,18 +164,21 @@ describe("maintenanceWindowText — the date block and the range", () => {
 
   it("names both days when the window crosses midnight on another day", () => {
     expect(maintenanceWindowText(iso(local(2026, 12, 9, 23)), iso(local(2026, 12, 10, 4)), now)).toEqual({
-      month: "DEC", day: "09", range: "Wed 9 Dec, 23:00 to Thu 10 Dec, 04:00",
+      month: "DEC", day: "09", lead: "", start: "Wed 9 Dec, 23:00", end: "Thu 10 Dec, 04:00", range: "Wed 9 Dec, 23:00 to Thu 10 Dec, 04:00",
     });
   });
 
   it("says Today, and leaves the end's day out, for a window that starts today", () => {
     expect(maintenanceWindowText(iso(local(2026, 12, 3, 22)), iso(local(2026, 12, 4, 2)), now)).toEqual({
-      month: "DEC", day: "03", range: "Today, 22:00 to 02:00",
+      month: "DEC", day: "03", lead: "", start: "Today, 22:00", end: "02:00", range: "Today, 22:00 to 02:00",
     });
+    // Exactly 12 hours is still short.
+    expect(maintenanceWindowText(iso(local(2026, 12, 3, 20)), iso(local(2026, 12, 4, 8)), now)?.range).toBe("Today, 20:00 to 08:00");
     expect(maintenanceWindowText(iso(local(2026, 12, 3, 13)), iso(local(2026, 12, 3, 15, 30)), now)?.range).toBe("Today, 13:00 to 15:30");
   });
 
-  it("names the end's day when a window that starts today runs for a day or more", () => {
+  it("names the end's day when a window that starts today runs past midnight for more than 12 hours", () => {
+    expect(maintenanceWindowText(iso(local(2026, 12, 3, 13)), iso(local(2026, 12, 4, 2)), now)?.range).toBe("Today, 13:00 to Fri 4 Dec, 02:00");
     expect(maintenanceWindowText(iso(local(2026, 12, 3, 22)), iso(local(2026, 12, 5, 6)), now)?.range).toBe("Today, 22:00 to Sat 5 Dec, 06:00");
   });
 
@@ -176,19 +186,21 @@ describe("maintenanceWindowText — the date block and the range", () => {
     expect(maintenanceWindowText(iso(local(2026, 12, 9, 1)), iso(local(2026, 12, 9, 4, 5)), now)?.range).toBe("Wed 9 Dec, 01:00 to 04:05");
   });
 
-  it("says Today for an end that falls today", () => {
-    expect(maintenanceWindowText(iso(local(2026, 12, 2, 23)), iso(local(2026, 12, 3, 4)), now)?.range).toBe("Wed 2 Dec, 23:00 to Today, 04:00");
+  it("says today, in lower case, when it is not the first word", () => {
+    expect(maintenanceWindowText(iso(local(2026, 12, 3, 22)), null, now)?.range).toBe("From today, 22:00");
+    expect(maintenanceWindowText(null, iso(local(2026, 12, 3, 22)), now)?.range).toBe("Until today, 22:00");
+    expect(maintenanceWindowText(iso(local(2026, 12, 2, 23)), iso(local(2026, 12, 3, 4)), now)?.range).toBe("Wed 2 Dec, 23:00 to today, 04:00");
   });
 
   it("adds the year when it is not this year", () => {
-    expect(maintenanceWindowText(iso(local(2027, 1, 2, 1)), iso(local(2027, 1, 2, 3)), now)).toEqual({
+    expect(maintenanceWindowText(iso(local(2027, 1, 2, 1)), iso(local(2027, 1, 2, 3)), now)).toMatchObject({
       month: "JAN", day: "02", range: "Sat 2 Jan 2027, 01:00 to 03:00",
     });
   });
 
   it("reads From or Until when one time is missing", () => {
-    expect(maintenanceWindowText(iso(local(2026, 12, 9, 23)), null, now)).toEqual({ month: "DEC", day: "09", range: "From Wed 9 Dec, 23:00" });
-    expect(maintenanceWindowText(null, iso(local(2026, 12, 10, 4)), now)).toEqual({ month: "DEC", day: "10", range: "Until Thu 10 Dec, 04:00" });
+    expect(maintenanceWindowText(iso(local(2026, 12, 9, 23)), null, now)).toEqual({ month: "DEC", day: "09", lead: "From ", start: "Wed 9 Dec, 23:00", end: null, range: "From Wed 9 Dec, 23:00" });
+    expect(maintenanceWindowText(null, iso(local(2026, 12, 10, 4)), now)).toEqual({ month: "DEC", day: "10", lead: "Until ", start: null, end: "Thu 10 Dec, 04:00", range: "Until Thu 10 Dec, 04:00" });
   });
 
   it("gives nothing for times that cannot be read", () => {
@@ -204,17 +216,17 @@ describe("areaBadges — the badges in a card header", () => {
     towers: [{ id: "t1", name: "Water tower" }],
   };
 
-  it("fibre areas first, then towers, then the free-text area as an area badge", () => {
+  it("fibre areas first, then towers, then the free-text area as its own kind", () => {
     expect(areaBadges(noticePlaceRows({ area: "Riverside", places }))).toEqual([
       { kind: "area", name: "Central" },
       { kind: "area", name: "West park" },
       { kind: "tower", name: "Water tower" },
-      { kind: "area", name: "Riverside" },
+      { kind: "other", name: "Riverside" },
     ]);
   });
 
-  it("a notice with only a free-text area gets one area badge", () => {
-    expect(areaBadges(noticePlaceRows({ area: "Riverside" }))).toEqual([{ kind: "area", name: "Riverside" }]);
+  it("a notice with only a free-text area gets one badge", () => {
+    expect(areaBadges(noticePlaceRows({ area: "Riverside" }))).toEqual([{ kind: "other", name: "Riverside" }]);
   });
 
   it("a notice with no place gets no badge", () => {
@@ -223,7 +235,7 @@ describe("areaBadges — the badges in a card header", () => {
   });
 
   it("keeps the towers row label the page already shows, and three badges before +N more", () => {
-    expect(noticePlaceRows({ area: "", places }).map((row) => row.label)).toEqual(["Fibre areas", "Wireless towers"]);
+    expect(noticePlaceRows({ area: "Riverside", places }).map((row) => row.label)).toEqual(["Fibre areas", "Wireless towers", "Other"]);
     expect(AREA_BADGES_SHOWN).toBe(3);
   });
 });
@@ -240,8 +252,22 @@ describe("badgedCardTitle — the heading of a page card whose places are badges
     expect(badgedCardTitle({ services: ["Core", "Fibre"], category: "maintenance", kind: "emergency" })).toBe("Emergency maintenance");
   });
 
-  it("information: the services", () => {
-    expect(badgedCardTitle({ services: ["Fibre", "Voice"], category: "info", kind: null })).toBe("Fibre and Voice");
+  it("information: worded like its state line", () => {
+    expect(badgedCardTitle({ services: ["Fibre", "Voice"], category: "info", kind: null })).toBe("Information • Fibre, Voice");
+  });
+
+  it("a General notice, or one with no service, reads as the plain label", () => {
+    expect(badgedCardTitle({ services: ["General"], category: "outage", kind: "full" })).toBe("Outage");
+    expect(badgedCardTitle({ services: [" general "], category: "outage", kind: "partial" })).toBe("Outage");
+    expect(badgedCardTitle({ services: ["General"], category: "info", kind: null })).toBe("Information");
+    expect(badgedCardTitle({ services: ["General"], category: "maintenance", kind: "planned" })).toBe("Planned maintenance");
+    expect(badgedCardTitle({ services: [], category: "outage", kind: "full" })).toBe("Outage");
+  });
+
+  it("bandStateLine: the phase and the services on a card with a phase, otherwise the card's own line", () => {
+    expect(bandStateLine({ phaseLabel: "Scheduled", services: ["Fibre"], stateLine: "Planned maintenance • Fibre" })).toBe("Scheduled • Fibre");
+    expect(bandStateLine({ phaseLabel: "In progress", services: ["Core", "Fibre"], stateLine: "Emergency maintenance • Core, Fibre" })).toBe("In progress • Core, Fibre");
+    expect(bandStateLine({ phaseLabel: null, services: ["Core"], stateLine: "Completed • Core" })).toBe("Completed • Core");
   });
 
   const notice = (over: Partial<PublicNotice>): PublicNotice => ({

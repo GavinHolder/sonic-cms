@@ -50,11 +50,19 @@ function instant(value: string | null): number | null {
   return value === null ? null : Date.parse(value);
 }
 
-/** Time left, rounded up to the minute: "6 days", "1 day", "3 h 20 min", "3 h", "1 min", "less than a minute". */
+/**
+ * Time left, rounded up to the minute: "6 days", "1 day 5 h", "1 day", "3 h 20 min",
+ * "3 h", "1 min", "less than a minute". Whole days from two days up; under two
+ * days the hours are kept, so "1 day" never stands for almost two.
+ */
 export function countdownLabel(ms: number): string {
   const minutes = Math.ceil(ms / MINUTE_MS);
   if (!(minutes >= 1)) return "less than a minute";
-  if (minutes >= MINUTES_PER_DAY) return plural(Math.floor(minutes / MINUTES_PER_DAY), "day");
+  if (minutes >= 2 * MINUTES_PER_DAY) return plural(Math.floor(minutes / MINUTES_PER_DAY), "day");
+  if (minutes >= MINUTES_PER_DAY) {
+    const extraHours = Math.floor((minutes - MINUTES_PER_DAY) / MINUTES_PER_HOUR);
+    return extraHours === 0 ? "1 day" : `1 day ${extraHours} h`;
+  }
   const hours = Math.floor(minutes / MINUTES_PER_HOUR);
   const rest = minutes % MINUTES_PER_HOUR;
   if (hours === 0) return `${rest} min`;
@@ -116,7 +124,7 @@ export function maintenanceWindow(input: MaintenanceWindowInput): MaintenanceWin
     : Math.min(100, Math.max(0, Math.round(((now - start) / (end - start)) * 100)));
   return {
     phase: "active",
-    label: end - now < 1 ? "Ending now" : `Ends in ${countdownLabel(end - now)}`,
+    label: `Ends in ${countdownLabel(end - now)}`,
     percent,
     durationLabel: length,
   };
@@ -131,9 +139,9 @@ const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}
 const sameDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-/** "Wed 9 Dec" ("Today" for today; the year is added when it is not this year). */
-function dayText(date: Date, now: Date): string {
-  if (sameDay(date, now)) return "Today";
+/** "Wed 9 Dec" ("Today" for today, "today" after other words; the year is added when it is not this year). */
+function dayText(date: Date, now: Date, first: boolean): string {
+  if (sameDay(date, now)) return first ? "Today" : "today";
   const year = date.getFullYear() === now.getFullYear() ? "" : ` ${date.getFullYear()}`;
   return `${WEEKDAYS[date.getDay()]} ${date.getDate()} ${STATUS_MONTHS[date.getMonth()]}${year}`;
 }
@@ -142,14 +150,24 @@ export interface MaintenanceWindowText {
   /** "DEC" and "09" for the date block: the day the work starts (or ends, when no start was given). */
   month: string;
   day: string;
-  /** "Wed 9 Dec, 23:00 to Thu 10 Dec, 04:00", "Today, 22:00 to 02:00", "From …", "Until …". */
+  /** "From " or "Until " when only one time was given; otherwise empty. */
+  lead: string;
+  /** "Wed 9 Dec, 23:00" / "Today, 22:00". Null when no start was given. */
+  start: string | null;
+  /** "Thu 10 Dec, 04:00", or just "02:00" when the day is left out. Null when no end was given. */
+  end: string | null;
+  /** The whole line: "Wed 9 Dec, 23:00 to Thu 10 Dec, 04:00", "Today, 22:00 to 02:00", "From …", "Until …". */
   range: string;
 }
 
+/** A window that starts today leaves the end's day out only when it is this short. */
+const SHORT_WINDOW_MS = 12 * MINUTES_PER_HOUR * MINUTE_MS;
+
 /**
  * The wording of a window in the time zone the Date objects read in (the
- * viewer's). Null when neither time can be read. A window that starts today and
- * ends within a day reads "Today, 22:00 to 02:00": the end's day is left out.
+ * viewer's). Null when neither time can be read. The end's day is left out when
+ * it is the start's day, and for a window of 12 hours or less that starts today
+ * ("Today, 22:00 to 02:00").
  */
 export function maintenanceWindowText(startIso: string | null, endIso: string | null, nowMs: number): MaintenanceWindowText | null {
   const read = (iso: string | null) => {
@@ -162,15 +180,16 @@ export function maintenanceWindowText(startIso: string | null, endIso: string | 
   const anchor = start ?? end;
   if (anchor === null || !Number.isFinite(nowMs)) return null;
   const now = new Date(nowMs);
-  const point = (date: Date) => `${dayText(date, now)}, ${clock(date)}`;
+  const lead = start === null ? "Until " : end === null ? "From " : "";
+  const point = (date: Date, first: boolean) => `${dayText(date, now, first)}, ${clock(date)}`;
 
-  let range: string;
-  if (start === null) range = `Until ${point(anchor)}`;
-  else if (end === null) range = `From ${point(start)}`;
-  else {
-    const endsWithinADay = end.getTime() - start.getTime() < MINUTES_PER_DAY * MINUTE_MS;
-    const shortEnd = sameDay(start, end) || (sameDay(start, now) && endsWithinADay);
-    range = `${point(start)} to ${shortEnd ? clock(end) : point(end)}`;
+  const startText = start === null ? null : point(start, lead === "");
+  let endText: string | null = null;
+  if (end !== null) {
+    const short = start !== null && end.getTime() - start.getTime() <= SHORT_WINDOW_MS;
+    const dayLeftOut = start !== null && (sameDay(start, end) || (sameDay(start, now) && short));
+    endText = dayLeftOut ? clock(end) : point(end, false);
   }
-  return { month: STATUS_MONTHS[anchor.getMonth()].toUpperCase(), day: pad(anchor.getDate()), range };
+  const range = `${lead}${startText ?? ""}${startText !== null && endText !== null ? " to " : ""}${endText ?? ""}`;
+  return { month: STATUS_MONTHS[anchor.getMonth()].toUpperCase(), day: pad(anchor.getDate()), lead, start: startText, end: endText, range };
 }
