@@ -33,6 +33,8 @@ interface NoticeItemProps {
   act: NoticeAct;
   onClose: (notice: Notice) => void;
   onDelete: (notice: Notice) => void;
+  /** True in the update history: the same thread, with nothing to edit or press. */
+  readOnly?: boolean;
 }
 
 type Mode = { kind: "none" } | { kind: "follow" } | { kind: "times" } | { kind: "entry"; entryId: string };
@@ -45,7 +47,7 @@ const PHASE_BADGE = { scheduled: "text-bg-secondary", in_progress: "text-bg-warn
  * closes the incident is decided by noticeThread (lib/status-notices.ts), the
  * same rule the public status page and the Telegram bot use.
  */
-export default function NoticeItem({ notice, now, busy, act, onClose, onDelete }: NoticeItemProps) {
+export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, readOnly = false }: NoticeItemProps) {
   const [mode, setMode] = useState<Mode>({ kind: "none" });
   const [text, setText] = useState("");
   const [start, setStart] = useState("");
@@ -94,7 +96,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete }
         <div className={styles.head}>
           {label !== null && <span className={`${styles.badge} ${label === "RESOLVED" ? styles.badgeResolved : ""}`}>{label}</span>}
           <span className={styles.time}>{formatLocalTime(entry.at, "card")}</span>
-          {!editing && (
+          {!editing && !readOnly && (
             <button type="button" className="btn btn-sm btn-link text-nowrap ms-auto" disabled={busy} onClick={() => openMode({ kind: "entry", entryId: entry.id }, entry.text)}>
               Edit<span className="visually-hidden"> {label === null ? "first message" : "update"} from {formatLocalTime(entry.at, "card")}</span>
             </button>
@@ -147,7 +149,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete }
           </div>
         ))}
         {isMaintenance && windowText !== null && <div className="small" style={{ fontVariantNumeric: "tabular-nums" }}>{windowText}</div>}
-        {phase === "overdue" && (
+        {phase === "overdue" && !readOnly && (
           <div className="small text-danger fw-semibold mt-1">
             <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
             Past its planned end time. Mark it completed or change the end time.
@@ -233,6 +235,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete }
         )}
       </div>
 
+      {!readOnly && (
       <div className="card-footer d-flex flex-wrap gap-2 py-2">
         {open && (
           <>
@@ -252,6 +255,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete }
         )}
         <button type="button" className="btn btn-sm btn-outline-danger ms-auto" disabled={busy} onClick={() => onDelete(notice)}>Delete</button>
       </div>
+      )}
     </li>
   );
 }

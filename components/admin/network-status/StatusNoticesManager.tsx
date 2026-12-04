@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useToast } from "@/components/admin/ToastProvider";
 import { useConfirm } from "@/components/admin/ConfirmProvider";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
@@ -168,7 +169,10 @@ export default function StatusNoticesManager() {
         {past.length > 0 && (
           <>
             <h2 className="h6 mt-4">Resolved ({past.length})</h2>
-            <p className="small text-muted">Visitors see resolved updates for 30 days.</p>
+            <p className="small text-muted">
+              Visitors see resolved updates for a set number of days (Content → Navbar → Network Status Indicator).
+              Everything ever posted stays in <Link href="/admin/content/network-status/history">Update history</Link>.
+            </p>
             <ul className="list-unstyled mb-0">{past.map(item)}</ul>
           </>
         )}

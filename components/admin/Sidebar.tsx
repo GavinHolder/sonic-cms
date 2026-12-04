@@ -58,6 +58,12 @@ const menuItems: MenuItem[] = [
         href: "/admin/content/network-status",
       },
       {
+        id: "network-status-history",
+        label: "Update History",
+        icon: "bi-clock-history",
+        href: "/admin/content/network-status/history",
+      },
+      {
         id: "seo",
         label: "SEO",
         icon: "bi-search",
@@ -257,7 +263,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   const isActive = (href?: string) => {
     if (!href) return false;
     // Exact-match-only hrefs: leaf settings pages that share a common prefix
-    const exactOnly = ["/admin/settings"];
+    const exactOnly = ["/admin/settings", "/admin/content/network-status"];
     if (exactOnly.includes(href)) return pathname === href;
     return pathname === href || pathname.startsWith(href + "/");
   };

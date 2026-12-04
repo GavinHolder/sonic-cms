@@ -1,0 +1,215 @@
+/* Admin → Update history (UpdateHistory.tsx): filters, day groups of compact
+   rows, and page buttons. Colours come from the Bootstrap variables the admin
+   already uses; hairline borders only. */
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.grow {
+  flex: 1 1 220px;
+  min-width: 200px;
+}
+.control { min-height: 44px; }
+.clear { min-height: 44px; }
+
+.count {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.day {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 28px 0 8px;
+  padding-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bs-secondary-color);
+  border-bottom: 1px solid var(--bs-border-color);
+}
+.dayCount {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 10px;
+}
+.item {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  align-items: start;
+  padding: 12px 16px;
+  border-top: 1px solid var(--bs-border-color);
+}
+.item:first-child { border-top: 0; }
+.time {
+  padding-top: 2px;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--bs-secondary-color);
+}
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.text {
+  max-width: 68ch;
+  margin: 2px 0 0;
+  font-size: 14.5px;
+  color: var(--bs-secondary-color);
+  overflow-wrap: anywhere;
+  /* The first message only, kept to two lines: the full text is in the timeline. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.meta {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+.open {
+  font-weight: 700;
+  color: var(--bs-danger-text-emphasis, #58151c);
+}
+.tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+/* The tag carries the word, so colour is never the only cue. */
+.tag {
+  display: inline-block;
+  padding: 1px 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+.tagOutage { color: var(--bs-danger-text-emphasis, #58151c); }
+.tagMaintenance { color: var(--bs-warning-text-emphasis, #664d03); }
+.tagInfo { color: var(--bs-primary-text-emphasis, #052c65); }
+.tagRemoved {
+  color: var(--bs-body-bg);
+  background: var(--bs-secondary-color);
+  border-color: transparent;
+}
+.link {
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 700;
+  color: var(--bs-link-color);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+}
+.link:hover { color: var(--bs-link-hover-color); }
+.link:focus-visible,
+.pageButton:focus-visible {
+  outline: 3px solid var(--bs-primary);
+  outline-offset: 2px;
+}
+.timeline {
+  grid-column: 2 / -1;
+  min-width: 0;
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 24px;
+}
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pageButton {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--bs-body-color);
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-secondary-color);
+  border-radius: 8px;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+.pageButton:hover:not(:disabled) { background: var(--bs-tertiary-bg); border-color: var(--bs-body-color); }
+.pageButton:active:not(:disabled) { transform: translateY(1px); }
+.pageButton:disabled {
+  color: var(--bs-secondary-color);
+  border-color: var(--bs-border-color);
+  cursor: not-allowed;
+}
+.pageButton[aria-current="page"] {
+  color: var(--bs-body-bg);
+  background: var(--bs-body-color);
+  border-color: var(--bs-body-color);
+}
+
+.empty {
+  margin-top: 20px;
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--bs-secondary-color);
+  background: var(--bs-body-bg);
+  border: 1px dashed var(--bs-border-color);
+  border-radius: 10px;
+}
+
+@media (max-width: 600px) {
+  .item { grid-template-columns: 52px minmax(0, 1fr); }
+  .tags {
+    grid-column: 2;
+    flex-direction: row;
+    align-items: center;
+  }
+  .pageNumber:not(.pageCurrent),
+  .pageGap { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pageButton { transition: none; }
+  .pageButton:active:not(:disabled) { transform: none; }
+}

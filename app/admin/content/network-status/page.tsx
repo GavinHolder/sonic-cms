@@ -11,9 +11,14 @@ export default function NetworkStatusUpdatesPage() {
       title="Network Status Updates"
       subtitle="Write the outage, maintenance and information updates shown on the public status page"
       actions={
-        <Link className="btn btn-outline-secondary" href={NETWORK_STATUS_PAGE_PATH} target="_blank" rel="noopener">
-          View status page
-        </Link>
+        <div className="d-flex flex-wrap gap-2">
+          <Link className="btn btn-outline-secondary" href="/admin/content/network-status/history">
+            Update history
+          </Link>
+          <Link className="btn btn-outline-secondary" href={NETWORK_STATUS_PAGE_PATH} target="_blank" rel="noopener">
+            View status page
+          </Link>
+        </div>
       }
     >
       <StatusNoticesManager />
