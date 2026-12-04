@@ -615,15 +615,43 @@ export function bandStateLine(card: Pick<StatusCard, "phaseLabel" | "services" |
 export const THREAD_UPDATES_SHOWN_OPEN = 2;
 export const THREAD_UPDATES_SHOWN_ENDED = 1;
 
+/** One message of a card's thread, as the public page lists it. */
+export interface ThreadRow {
+  text: string;
+  /** ISO time, shown in the viewer's time zone. */
+  at: string;
+  /** The word on the badge; null for the first post, which has none. */
+  label: ThreadLabel | null;
+  /** Place in time order (0 = the first post). Stays the same when earlier messages are shown, so it is the row's key. */
+  position: number;
+}
+
 /**
- * Which updates of a card's thread show right now: all of them when expanded,
- * otherwise only the newest `collapsedCount`. `hidden` is how many earlier ones
- * are held back (0 means there is nothing to expand).
+ * THE one rule for how the public page lists a card's thread: NEWEST FIRST. The
+ * latest update (the RESOLVED one on a closed incident) is on top, older ones
+ * are under it, and the first post is last.
+ *
+ * - Folded, it shows as many messages as before this order was turned round
+ *   (the first post + `collapsedCount` updates), but they are the newest ones.
+ * - `hidden` is how many older messages are held back (0 = nothing to expand);
+ *   the first post is always one of them. It is the same number as before.
+ * - `earlier` is those older messages, newest first, and only when expanded:
+ *   the page lists them under the "Show N earlier updates" control.
+ *
+ * ASSUMPTIONS: `thread.updates` is oldest first with the closing message last
+ * (cardThread / noticeThread). Messages with the same time keep that stored
+ * order, so the one stored later is listed above the other.
+ * Only the public page's order: the API answer, the admin list, Telegram and the
+ * notice bar read noticeThread and are not affected.
  */
-export function visibleThreadUpdates(thread: StatusCardThread, expanded: boolean): { hidden: number; shown: StatusCardUpdate[] } {
-  const hideable = Math.max(0, thread.updates.length - Math.max(1, thread.collapsedCount));
-  if (expanded || hideable === 0) return { hidden: hideable, shown: thread.updates };
-  return { hidden: hideable, shown: thread.updates.slice(hideable) };
+export function threadRows(thread: StatusCardThread, expanded: boolean): { hidden: number; shown: ThreadRow[]; earlier: ThreadRow[] } {
+  const newestFirst: ThreadRow[] = [
+    { text: thread.opening.text, at: thread.opening.at, label: null, position: 0 },
+    ...thread.updates.map((update, i) => ({ text: update.text, at: update.at, label: update.label, position: i + 1 })),
+  ].reverse();
+  const hidden = Math.max(0, thread.updates.length - Math.max(1, thread.collapsedCount));
+  const visible = newestFirst.length - hidden;
+  return { hidden, shown: newestFirst.slice(0, visible), earlier: expanded ? newestFirst.slice(visible) : [] };
 }
 
 /** "Show 1 earlier update" / "Show 3 earlier updates". */
@@ -647,6 +675,27 @@ function cardThread(notice: PublicNotice, ended: boolean): StatusCardThread | nu
 }
 
 export type StatusView = Record<StatusTab, StatusCard[]>;
+
+/**
+ * The numbers on the three tabs. They are always for EVERY service: the service
+ * filter narrows the list under the tabs, never these.
+ *
+ * - Outages, Maintenance: every card of the (unfiltered) view.
+ * - Resolved: `total` of the paged list asked for all services; while the next
+ *   answer loads, the last such total that arrived (`remembered`); before any
+ *   answer, and when that list cannot be read (`failed`), the resolved cards of
+ *   the live answer.
+ */
+export function statusTabCounts(
+  view: StatusView,
+  resolved: { failed: boolean; total: number | null; remembered: number | null },
+): Record<StatusTab, number> {
+  return {
+    outages: view.outages.length,
+    maintenance: view.maintenance.length,
+    resolved: resolved.failed ? view.resolved.length : resolved.total ?? resolved.remembered ?? view.resolved.length,
+  };
+}
 
 const LEVEL_LOOK: Record<NoticeLevel, { tone: StatusTone; symbol: StatusSymbol }> = {
   major: { tone: "down", symbol: "cross" },

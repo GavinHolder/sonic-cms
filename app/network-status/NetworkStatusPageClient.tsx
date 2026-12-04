@@ -11,6 +11,7 @@ import {
   bandStateLine,
   buildStatusView,
   cardMatchesService,
+  statusTabCounts,
   heroColoursFor,
   unknownStatus,
   updateCountLabel,
@@ -183,17 +184,25 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
     setPagedService(service);
     setResolvedPage(1);
   }
-  const history = useResolvedHistory(resolvedPage, service, tab === "resolved" ? status.generatedAt : "");
+  const historyRefresh = tab === "resolved" ? status.generatedAt : "";
+  const history = useResolvedHistory(resolvedPage, service, historyRefresh);
+  // The count on the Resolved tab is for every service. With no service picked, the list above
+  // is already that one; with a service picked, its first page is asked for all services too.
+  const allHistory = useResolvedHistory(1, null, historyRefresh, service !== null);
+  const everyService = service === null ? history : allHistory;
+  const [allResolvedTotal, setAllResolvedTotal] = useState<number | null>(null);
+  if (everyService.data !== null && everyService.data.total !== allResolvedTotal) setAllResolvedTotal(everyService.data.total);
   const panelRef = useRef<HTMLDivElement>(null);
   const goToResolvedPage = (next: number) => {
     setResolvedPage(Math.max(1, next));
     panelRef.current?.scrollIntoView({ block: "start" });
   };
-  const counts: Record<StatusTab, number> = {
-    outages: lists.outages.length,
-    maintenance: lists.maintenance.length,
-    resolved: history.isError ? lists.resolved.length : history.data?.total ?? history.last?.total ?? lists.resolved.length,
-  };
+  // Never the picked service's numbers: only the list under the tabs follows the filter.
+  const counts = statusTabCounts(view, {
+    failed: everyService.isError,
+    total: everyService.data?.total ?? null,
+    remembered: allResolvedTotal,
+  });
   const renderCard = (card: StatusCard) => (
     <IncidentCard card={card} key={card.key} expanded={expandedCards.has(card.key)} onToggle={() => toggleCard(card.key)} />
   );

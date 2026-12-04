@@ -6,6 +6,8 @@ import {
   MAX_EXTRA_SERVICES,
   STATUS_TAB_EMPTY,
   STATUS_TAB_LABELS,
+  THREAD_UPDATES_SHOWN_ENDED,
+  THREAD_UPDATES_SHOWN_OPEN,
   buildStatusView,
   cardMatchesService,
   earlierUpdatesLabel,
@@ -16,8 +18,9 @@ import {
   normaliseExtraServices,
   noticeState,
   parseNetworkStatus,
+  statusTabCounts,
   updateCountLabel,
-  visibleThreadUpdates,
+  threadRows,
   worseState,
   type NetworkStatus,
 } from "@/lib/network-status";
@@ -359,6 +362,41 @@ describe("buildStatusView — tabs", () => {
   });
 });
 
+describe("statusTabCounts: the numbers on the tabs are for every service", () => {
+  const v = buildStatusView(mergeNoticesIntoStatus(feed(), [
+    notice({ id: "fibre", services: ["Fibre"] }),
+    notice({ id: "core", services: ["Core"] }),
+    notice({ id: "work", category: "maintenance", kind: "planned", services: ["Core"], scheduledStart: iso(2), scheduledEnd: iso(4) }),
+    notice({ id: "done", status: "resolved", resolvedAt: iso(-1), services: ["Fibre"] }),
+  ], NOW), NOW);
+  const none = { failed: false, total: null, remembered: null };
+
+  it("outages and maintenance count every card of the view, not the picked service's", () => {
+    const fibreOnly = v.outages.filter((c) => cardMatchesService(c, "Fibre"));
+    expect(fibreOnly.length).toBeLessThan(v.outages.length);
+    expect(statusTabCounts(v, none)).toMatchObject({ outages: v.outages.length, maintenance: v.maintenance.length });
+  });
+
+  it("resolved: the total of the list for all services when it has arrived", () => {
+    expect(statusTabCounts(v, { failed: false, total: 42, remembered: 7 }).resolved).toBe(42);
+    expect(statusTabCounts(v, { failed: false, total: 0, remembered: 7 }).resolved).toBe(0);
+  });
+
+  it("resolved: the last total known stays while the next answer loads", () => {
+    expect(statusTabCounts(v, { failed: false, total: null, remembered: 7 }).resolved).toBe(7);
+  });
+
+  it("resolved: the live answer's count before any answer, and when the list cannot be read", () => {
+    expect(statusTabCounts(v, none).resolved).toBe(v.resolved.length);
+    expect(statusTabCounts(v, { failed: true, total: null, remembered: 7 }).resolved).toBe(v.resolved.length);
+    expect(statusTabCounts(v, { failed: true, total: 42, remembered: 7 }).resolved).toBe(v.resolved.length);
+  });
+
+  it("an empty view counts nothing", () => {
+    expect(statusTabCounts({ outages: [], maintenance: [], resolved: [] }, none)).toEqual({ outages: 0, maintenance: 0, resolved: 0 });
+  });
+});
+
 describe("cardMatchesService", () => {
   const v = buildStatusView(
     mergeNoticesIntoStatus(feed({ activeIncidents: [{ group: "Core", startedAt: "2026-12-03 09:55:00" }] }), [
@@ -477,17 +515,93 @@ describe("buildStatusView: updates shown under their incident", () => {
     expect(v.outages[0].entries[0].text).toContain("Fibre is currently down");
   });
 
-  it("collapsing: only the newest ones show, and expanding shows all of them in place", () => {
-    const thread = view([notice({ entries: messages(5) })]).outages[0].thread;
-    if (!thread) throw new Error("no thread");
-    expect(visibleThreadUpdates(thread, false)).toEqual({ hidden: 2, shown: thread.updates.slice(2) });
-    expect(visibleThreadUpdates(thread, true)).toEqual({ hidden: 2, shown: thread.updates });
-    const short = { ...thread, updates: thread.updates.slice(0, 2) };
-    expect(visibleThreadUpdates(short, false)).toEqual({ hidden: 0, shown: short.updates });
-    expect(visibleThreadUpdates({ ...thread, updates: [] }, false)).toEqual({ hidden: 0, shown: [] });
-    expect(visibleThreadUpdates({ ...thread, collapsedCount: 1 }, false).shown).toEqual([thread.updates[3]]);
-    // A count of zero or less can never hide the newest update.
-    expect(visibleThreadUpdates({ ...thread, collapsedCount: 0 }, false).shown).toEqual([thread.updates[3]]);
+  describe("threadRows: newest first, the first post last", () => {
+    const threadOf = (count: number, overrides: Partial<PublicNotice> = {}) => {
+      const card = view([notice({ entries: messages(count), ...overrides })]);
+      const thread = (card.outages[0] ?? card.resolved[0]).thread;
+      if (!thread) throw new Error("no thread");
+      return thread;
+    };
+    const texts = (rows: { text: string }[]) => rows.map((row) => row.text);
+
+    it("one entry: only the first post, nothing to expand", () => {
+      expect(threadRows(threadOf(1), false)).toEqual({
+        hidden: 0, shown: [{ text: "message 0", at: iso(-10), label: null, position: 0 }], earlier: [],
+      });
+    });
+
+    it("two entries: the update on top, the first post under it", () => {
+      const rows = threadRows(threadOf(2), false);
+      expect(rows.shown).toEqual([
+        { text: "message 1", at: iso(-9), label: "UPDATE", position: 1 },
+        { text: "message 0", at: iso(-10), label: null, position: 0 },
+      ]);
+      expect([rows.hidden, rows.earlier]).toEqual([0, []]);
+    });
+
+    it("exactly at the threshold (first post + two updates): all show, nothing to expand", () => {
+      const thread = threadOf(1 + THREAD_UPDATES_SHOWN_OPEN);
+      for (const expanded of [false, true]) {
+        const rows = threadRows(thread, expanded);
+        expect(texts(rows.shown)).toEqual(["message 2", "message 1", "message 0"]);
+        expect([rows.hidden, rows.earlier]).toEqual([0, []]);
+      }
+    });
+
+    it("one over the threshold: the same number show, now the newest; the first post is the one held back", () => {
+      const thread = threadOf(4);
+      const folded = threadRows(thread, false);
+      expect(texts(folded.shown)).toEqual(["message 3", "message 2", "message 1"]);
+      expect([folded.hidden, folded.earlier]).toEqual([1, []]);
+      const open = threadRows(thread, true);
+      expect(open.shown).toEqual(folded.shown);
+      expect(open.hidden).toBe(1);
+      expect(open.earlier).toEqual([{ text: "message 0", at: iso(-10), label: null, position: 0 }]);
+    });
+
+    it("a long thread: the count on the control is what it was, and expanding adds the older ones underneath", () => {
+      const thread = threadOf(6);
+      const folded = threadRows(thread, false);
+      expect(texts(folded.shown)).toEqual(["message 5", "message 4", "message 3"]);
+      expect(folded.hidden).toBe(thread.updates.length - THREAD_UPDATES_SHOWN_OPEN);
+      const open = threadRows(thread, true);
+      expect(texts(open.shown)).toEqual(texts(folded.shown));
+      expect(texts(open.earlier)).toEqual(["message 2", "message 1", "message 0"]);
+      expect(open.earlier.map((row) => row.label)).toEqual(["UPDATE", "UPDATE", null]);
+    });
+
+    it("resolved: the closing message is on top, and an ended incident shows it with one more", () => {
+      const thread = threadOf(4, { status: "resolved", resolvedAt: NOW });
+      expect(thread.collapsedCount).toBe(THREAD_UPDATES_SHOWN_ENDED);
+      const folded = threadRows(thread, false);
+      expect(folded.shown.map((row) => [row.text, row.label])).toEqual([["message 3", "RESOLVED"], ["message 2", "UPDATE"]]);
+      expect(folded.hidden).toBe(2);
+      expect(texts(threadRows(thread, true).earlier)).toEqual(["message 1", "message 0"]);
+    });
+
+    it("identical times: the stored order decides, the same way every time", () => {
+      const same = iso(-5);
+      const entries = ["first", "second", "third", "fourth"].map((text) => ({ text, at: same }));
+      const thread = view([notice({ entries })]).outages[0].thread;
+      if (!thread) throw new Error("no thread");
+      const once = threadRows(thread, true);
+      expect(texts([...once.shown, ...once.earlier])).toEqual(["fourth", "third", "second", "first"]);
+      expect(threadRows(thread, true)).toEqual(once);
+      expect([...once.shown, ...once.earlier].map((row) => row.position)).toEqual([3, 2, 1, 0]);
+    });
+
+    it("a count of zero or less can never hide the newest update", () => {
+      const thread = { ...threadOf(5), collapsedCount: 0 };
+      expect(texts(threadRows(thread, false).shown)).toEqual(["message 4", "message 3"]);
+      expect(threadRows(thread, false).hidden).toBe(3);
+    });
+
+    it("does not change the thread it is given", () => {
+      const thread = threadOf(5);
+      const before = JSON.stringify(thread);
+      threadRows(thread, true);
+      expect(JSON.stringify(thread)).toBe(before);
+    });
   });
 
   it("wording: singular and plural, and no count for none", () => {

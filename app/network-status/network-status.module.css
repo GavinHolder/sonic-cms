@@ -334,7 +334,15 @@
   list-style: none;
   border-left: 2px solid var(--ns-line);
 }
-.more + .thread { margin-top: 6px; }
+/* Newest first: the timeline opens the card, and the first post closes the thread under a rule. */
+.cardBody > .thread:first-child { margin-top: 0; }
+.thread + .entry {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ns-line);
+}
+/* The older messages, under "Hide earlier updates". */
+.earlier > :first-child { margin-top: 6px; }
 .update {
   position: relative;
   padding: 0 0 16px 4px;

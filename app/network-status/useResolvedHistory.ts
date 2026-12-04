@@ -24,18 +24,21 @@ type Answer = { url: string; data: PublicResolvedPage | null; failed: boolean };
  * - A refresh that fails keeps the page already on screen; only a page that has
  *   never arrived is an error.
  * - An answer marked `unavailable` counts as a failure.
+ * - `enabled` false asks nothing (the answer it already has is kept): for a
+ *   caller that only needs this list some of the time.
  *
  * FAILURE MODES: network error, a non-200 answer or a body that is not a page →
  * isError (the caller shows the live answer's resolved incidents instead).
  * A request overtaken by a newer one is dropped.
  */
-export function useResolvedHistory(page: number, service: string | null, refreshKey: string): ResolvedHistoryQuery {
+export function useResolvedHistory(page: number, service: string | null, refreshKey: string, enabled = true): ResolvedHistoryQuery {
   const url = resolvedPageUrl(page, service);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [last, setLast] = useState<PublicResolvedPage | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     fetch(url, { headers: { Accept: "application/json" }, signal: controller.signal })
       .then(async (res) => {
@@ -55,7 +58,7 @@ export function useResolvedHistory(page: number, service: string | null, refresh
         setAnswer((previous) => (previous !== null && previous.url === url && previous.data !== null ? previous : { url, data: null, failed: true }));
       });
     return () => controller.abort();
-  }, [url, refreshKey, attempt]);
+  }, [url, refreshKey, attempt, enabled]);
 
   const retry = useCallback(() => {
     setAnswer(null);

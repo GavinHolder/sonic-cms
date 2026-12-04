@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { earlierUpdatesLabel, visibleThreadUpdates, type StatusCardThread } from "@/lib/network-status";
+import { earlierUpdatesLabel, threadRows, type StatusCardThread, type ThreadRow } from "@/lib/network-status";
 import LocalTime from "@/components/network-status/LocalTime";
 import styles from "./network-status.module.css";
 
@@ -13,40 +13,21 @@ interface IncidentThreadProps {
 }
 
 /**
- * A staff-written incident: its first message, then its updates underneath on a
- * timeline (oldest to newest). Which message is an update and which closes the
- * incident is decided by noticeThread (lib/status-notices.ts), not here.
- *
- * Only divs and lists on purpose: the site styles every <section> as a
- * full-screen snap section.
+ * One stretch of the thread, newest first: its updates on a timeline, and the
+ * first post (which has no badge) under them when it is part of the stretch.
  */
-export default function IncidentThread({ thread, expanded, onToggle }: IncidentThreadProps) {
-  const listId = useId();
-  const { hidden, shown } = visibleThreadUpdates(thread, expanded);
-  // Position in the whole list, so a row keeps its identity when earlier ones are shown.
-  const offset = thread.updates.length - shown.length;
-
+function Rows({ rows, latest, label }: { rows: ThreadRow[]; latest: number | null; label: string }) {
+  const updates = rows.filter((row) => row.label !== null);
+  const opening = rows.find((row) => row.label === null);
   return (
     <>
-      <div className={styles.entry}>
-        <span className={styles.entryTime}><LocalTime iso={thread.opening.at} /></span>
-        <p className={styles.entryText}>{thread.opening.text}</p>
-      </div>
-
-      {/* Stays in place as a toggle, so keyboard focus is never lost when the list grows. */}
-      {hidden > 0 && (
-        <button type="button" className={styles.more} aria-expanded={expanded} aria-controls={listId} onClick={onToggle}>
-          {expanded ? "Hide earlier updates" : earlierUpdatesLabel(hidden)}
-        </button>
-      )}
-
-      {shown.length > 0 && (
-        <ol id={listId} className={styles.thread} aria-label="Updates on this incident">
-          {shown.map((update, i) => {
+      {updates.length > 0 && (
+        <ol className={styles.thread} aria-label={label}>
+          {updates.map((update) => {
             const resolved = update.label === "RESOLVED";
-            const marker = resolved ? styles.updateResolved : i === shown.length - 1 ? styles.updateLatest : "";
+            const marker = resolved ? styles.updateResolved : update.position === latest ? styles.updateLatest : "";
             return (
-              <li className={`${styles.update} ${marker}`} key={offset + i}>
+              <li className={`${styles.update} ${marker}`} key={update.position}>
                 <div className={styles.updateRow}>
                   <span className={`${styles.updateBadge} ${resolved ? styles.updateBadgeResolved : ""}`}>{update.label}</span>
                   <span className={styles.updateTime}><LocalTime iso={update.at} /></span>
@@ -56,6 +37,47 @@ export default function IncidentThread({ thread, expanded, onToggle }: IncidentT
             );
           })}
         </ol>
+      )}
+      {opening !== undefined && (
+        <div className={styles.entry}>
+          <span className={styles.entryTime}><LocalTime iso={opening.at} /></span>
+          <p className={styles.entryText}>{opening.text}</p>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * A staff-written incident, newest first: its latest updates on a timeline at
+ * the top, older ones underneath, and its first message last. The order and what
+ * shows before "Show N earlier updates" is pressed are decided by threadRows
+ * (lib/network-status.ts); which message is an update and which closes the
+ * incident by noticeThread (lib/status-notices.ts). Neither is decided here.
+ *
+ * Only divs and lists on purpose: the site styles every <section> as a
+ * full-screen snap section.
+ */
+export default function IncidentThread({ thread, expanded, onToggle }: IncidentThreadProps) {
+  const earlierId = useId();
+  const { hidden, shown, earlier } = threadRows(thread, expanded);
+  // The newest update carries the "latest" marker (a closing message has its own).
+  const latest = thread.updates.length > 0 ? thread.updates.length : null;
+
+  return (
+    <>
+      <Rows rows={shown} latest={latest} label="Updates on this incident, newest first" />
+
+      {/* Stays in place as a toggle, under the newest updates, so keyboard focus is never lost when the list grows below it. */}
+      {hidden > 0 && (
+        <>
+          <button type="button" className={styles.more} aria-expanded={expanded} aria-controls={earlierId} onClick={onToggle}>
+            {expanded ? "Hide earlier updates" : earlierUpdatesLabel(hidden)}
+          </button>
+          <div id={earlierId} className={styles.earlier} hidden={!expanded}>
+            <Rows rows={earlier} latest={null} label="Earlier updates on this incident, newest first" />
+          </div>
+        </>
       )}
     </>
   );
