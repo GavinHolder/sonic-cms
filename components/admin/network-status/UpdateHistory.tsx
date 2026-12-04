@@ -102,6 +102,8 @@ export default function UpdateHistory() {
   const [attempt, setAttempt] = useState(0);
   const [timelines, setTimelines] = useState<Record<string, Timeline>>({});
   const topRef = useRef<HTMLDivElement>(null);
+  const countRef = useRef<HTMLParagraphElement>(null);
+  const focusWhenLoaded = useRef(false);
 
   const monthProblem = monthText !== "" && !MONTH_KEY.test(monthText);
 
@@ -131,6 +133,7 @@ export default function UpdateHistory() {
 
   const change = (patch: Partial<HistoryFilters>) => setFilters((previous) => ({ ...previous, ...patch, page: patch.page ?? 1 }));
   const goToPage = (page: number) => {
+    if (page !== filters.page) focusWhenLoaded.current = true;
     change({ page });
     topRef.current?.scrollIntoView({ block: "start" });
   };
@@ -164,6 +167,16 @@ export default function UpdateHistory() {
   // A service picked earlier stays in the list even when it is no longer a known service.
   const serviceOptions = filters.service !== "" && !services.includes(filters.service) ? [...services, filters.service] : services;
   const filtered = hasFilters(filters) || search.trim() !== "";
+
+  // After a page button is used, focus moves to the count line once that page has
+  // arrived: the button that was clicked may be disabled by then. Never on first
+  // load, on typing or on a filter change (a failed load drops the request, so a
+  // later filter change cannot pick it up).
+  useEffect(() => {
+    if (!focusWhenLoaded.current || isLoading) return;
+    focusWhenLoaded.current = false;
+    if (answer !== null) countRef.current?.focus({ preventScroll: true });
+  }, [answer, isLoading]);
 
   return (
     <div ref={topRef}>
@@ -216,7 +229,7 @@ export default function UpdateHistory() {
         {monthProblem ? "Enter the month as year and month, for example 2026-12." : "Leave the month empty to see all time."}
       </p>
 
-      <p className={styles.count} role="status" aria-live="polite">
+      <p className={styles.count} role="status" aria-live="polite" ref={countRef} tabIndex={-1}>
         {isLoading ? "Loading updates…"
           : answer === null ? ""
           : answer.history.total === 0 ? "No updates found."

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { StatusCard } from "@/lib/network-status";
 import { daysLabel } from "@/lib/status-notices";
 import { dayKeyOf, dayLabel, pageNumbers, pageRangeLabel } from "@/lib/status-history";
@@ -30,6 +30,22 @@ interface ResolvedHistoryProps {
 export default function ResolvedHistory({ query, service, onPage, renderCard, fallbackCards }: ResolvedHistoryProps) {
   const { data, last, isLoading, isError, retry } = query;
 
+  // After a page button is used, focus moves to the summary line once that page
+  // has arrived: the button that was clicked may be disabled by then. Never on
+  // first load or on a filter change (a failed load drops the request, so a
+  // later filter change cannot pick it up). The page's own scrolling is left alone.
+  const summaryRef = useRef<HTMLParagraphElement>(null);
+  const focusWhenLoaded = useRef(false);
+  useEffect(() => {
+    if (!focusWhenLoaded.current || isLoading) return;
+    focusWhenLoaded.current = false;
+    if (!isError && data !== null) summaryRef.current?.focus({ preventScroll: true });
+  }, [data, isLoading, isError]);
+  const goToPage = (page: number) => {
+    if (page !== (data ?? last)?.page) focusWhenLoaded.current = true;
+    onPage(page);
+  };
+
   if (isError) {
     return (
       <>
@@ -58,7 +74,7 @@ export default function ResolvedHistory({ query, service, onPage, renderCard, fa
         <span className={styles.emptyText}>One moment.</span>
       </div>
     );
-  } else if (data.total === 0 || data.days.length === 0) {
+  } else if (data.total === 0) {
     body = (
       <div className={styles.empty}>
         <strong className={styles.emptyTitle}>No resolved incidents{service !== null ? ` on ${service}` : ""}</strong>
@@ -67,28 +83,35 @@ export default function ResolvedHistory({ query, service, onPage, renderCard, fa
     );
   } else {
     const today = dayKeyOf(data.generatedAt);
-    body = data.days.map((day) => {
+    const groups = data.days.flatMap((day) => {
       const cards = day.rows.flatMap((row) => {
         const card = resolvedRowCard(row, data.generatedAt);
         return card === null ? [] : [card];
       });
-      if (cards.length === 0) return null;
-      return (
+      if (cards.length === 0) return [];
+      return [
         <div key={day.day}>
           <h3 className={styles.day}>
             {dayLabel(day.day, today)}
             <span className={styles.dayCount}>{cards.length} {cards.length === 1 ? "entry" : "entries"}</span>
           </h3>
           {cards.map(renderCard)}
-        </div>
-      );
+        </div>,
+      ];
     });
+    // Everything on this page was removed or reopened since the list was put
+    // together. The total is not zero, so this is not "no resolved incidents".
+    body = groups.length > 0 ? groups : (
+      <div className={styles.empty}>
+        <span className={styles.emptyText}>{data.pages > 1 ? "Nothing on this page. Try another page." : "Nothing to show here just now."}</span>
+      </div>
+    );
   }
 
   return (
     <>
       {windowText !== null && (
-        <p className={styles.historyLine}>
+        <p className={styles.historyLine} ref={summaryRef} tabIndex={-1}>
           {windowText}
           {data !== null && data.total > 0 && <> {pageRangeLabel(data)}.</>}
         </p>
@@ -96,7 +119,7 @@ export default function ResolvedHistory({ query, service, onPage, renderCard, fa
       <div aria-busy={isLoading}>{body}</div>
       {shown !== null && shown.pages > 1 && (
         <nav className={styles.pager} aria-label="Pages of resolved incidents">
-          <button type="button" className={styles.pageButton} disabled={shown.page <= 1} onClick={() => onPage(shown.page - 1)}>
+          <button type="button" className={styles.pageButton} disabled={shown.page <= 1} onClick={() => goToPage(shown.page - 1)}>
             Newer
           </button>
           <ol className={styles.pageList}>
@@ -110,7 +133,7 @@ export default function ResolvedHistory({ query, service, onPage, renderCard, fa
                     className={styles.pageButton}
                     aria-current={item === shown.page ? "page" : undefined}
                     aria-label={`Page ${item} of ${shown.pages}`}
-                    onClick={() => onPage(item)}
+                    onClick={() => goToPage(item)}
                   >
                     {item}
                   </button>
@@ -118,7 +141,7 @@ export default function ResolvedHistory({ query, service, onPage, renderCard, fa
               ),
             )}
           </ol>
-          <button type="button" className={styles.pageButton} disabled={shown.page >= shown.pages} onClick={() => onPage(shown.page + 1)}>
+          <button type="button" className={styles.pageButton} disabled={shown.page >= shown.pages} onClick={() => goToPage(shown.page + 1)}>
             Older
           </button>
         </nav>
