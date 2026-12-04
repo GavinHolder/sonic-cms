@@ -1,14 +1,17 @@
 {
-  "version": "1.87.0",
+  "version": "1.87.1",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-04",
   "changelog": {
-    "features": [
-      "Public status page: affected areas show as badges in the card header (areas filled, towers outlined, \"+N more\" for long lists)",
-      "Cards with area badges are titled by service and type, for example \"Fibre outage\" or \"Planned maintenance\"",
-      "Scheduled maintenance shows a prominent window band with the date, start and end times, duration, a live countdown and progress"
+    "features": [],
+    "bugfixes": [
+      "Uploaded files are checked by their content and stored under a server-chosen extension",
+      "Uploaded files are served with safer headers; unknown file types download instead of opening in the browser",
+      "Template import converts SVG images to WebP",
+      "Backup restore refuses paths outside the uploads folder",
+      "Clearer upload error messages, including in Site Settings for the logo and favicon",
+      "MOV video is refused with guidance to export it as MP4"
     ],
-    "bugfixes": [],
     "breaking": []
   }
 }

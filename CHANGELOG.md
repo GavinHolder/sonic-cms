@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-04] v1.87.1 — Safer uploads
+
+### Fixed
+- Uploaded files are checked by their content, not by the name or type the browser sends, and are stored under an extension the server chooses. A file whose content does not match an accepted image, video or PDF is refused.
+- Uploaded files are served with safer headers. File types that are not a known image, video or PDF download instead of opening in the browser.
+- Template import converts SVG images to WebP, the same as other imported images.
+- Backup restore refuses entries that point outside the uploads folder, and skips file types that are never shown as content.
+- Upload errors say what went wrong. The logo and favicon pickers in Site Settings show the reason instead of only "Upload failed".
+- MOV video is refused with the message "MOV video isn't supported. Export it as MP4."
+- An upload that is cut off or fails part-way no longer leaves a partial file behind, and a form sent without a file gets an answer straight away.
+
+### Notes
+- Existing images, videos and PDFs keep their addresses and display as before.
+- SVG images uploaded through the media library are still converted to WebP as before.
+- MP4 files from phones and cameras that use a vendor-specific format label are recognised.
+
+---
+
 ## [2026-12-04] v1.87.0 — Area badges and maintenance window on status cards
 
 ### Added
