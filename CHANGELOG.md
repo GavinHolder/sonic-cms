@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-04] v1.86.0 — Grouped short interruptions and site timezone
+
+### Added
+- Public status page, Resolved tab: an option to group short interruptions into one row per service and day. An automatically detected incident shorter than the limit (under 2, 5, 10 or 15 minutes) counts as short; visitors can open the row to see each time. Updates written by staff are never grouped. Off by default.
+- New site timezone setting: decides which day a status update is listed under, what counts as "Today" and "Yesterday", and what a month covers in Update history. The default is UTC. Automatically detected incidents keep the date sent by the status feed, so choose the timezone the feed uses.
+- Both settings are in Admin, Content, Navbar, in the Network Status Indicator card.
+
+### Changed
+- One shared timezone helper (`lib/timezone.ts`) is now used by the status history and the Telegram plugin, in place of separate copies.
+
+### Notes
+- Nothing changes until the settings are changed: with grouping off and the timezone on UTC, the Resolved tab is exactly as in v1.85.0.
+
+---
+
 ## [2026-12-04] v1.85.0 — Status update history
 
 ### Added

@@ -1,12 +1,12 @@
 {
-  "version": "1.85.0",
+  "version": "1.86.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-04",
   "changelog": {
     "features": [
-      "Admin Update history page: every network status update ever posted, grouped by day, with search and month, category and service filters. Removed notices stay listed, and each update opens a read-only timeline",
-      "Public status page: the Resolved tab is now paged and grouped by day",
-      "New setting for how long visitors see resolved notices (1 to 30 days, default 30)"
+      "Public status page: option to group short interruptions (under 2, 5, 10 or 15 minutes) into one row per service and day on the Resolved tab. Off by default",
+      "New site timezone setting for which day a status update is listed under (default UTC). Automatically detected incidents keep the date sent by the status feed",
+      "One shared timezone helper for the status history and the Telegram plugin"
     ],
     "bugfixes": [],
     "breaking": []
