@@ -8,6 +8,10 @@
  * newest first, grouped by day, 10 a page. Older records stay in the database (and in the admin history); they are
  * simply not sent to visitors.
  *
+ * Two more admin settings shape the list (read by historySettings, both off /
+ * UTC by default): short automatic incidents can be rolled into one row per
+ * service and day, and the site timezone decides which day a row is listed under.
+ *
  * - Never includes a removed notice, an author, or anything outside the
  *   visitor-safe notice shape (lib/status-history-server.ts).
  * - `page` is a whole number from 1 (clamped to the last page); `service` is an
@@ -20,6 +24,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { errorResponse } from "@/lib/api-middleware";
 import { readNavbarConfig } from "@/lib/navbar-config-server";
 import { STATUS_CACHE_SECONDS } from "@/lib/network-status-fetch";
+import { historySettings } from "@/lib/status-history";
 import { emptyResolvedPage } from "@/lib/status-history-public";
 import { publicResolvedQuerySchema, readHistoryQuery } from "@/lib/status-history-schemas";
 import { readResolvedPage } from "@/lib/status-history-server";
@@ -38,7 +43,7 @@ export async function GET(request: NextRequest) {
     if (config.statusEnabled !== true) {
       return NextResponse.json(emptyResolvedPage(new Date().toISOString(), false, days), { headers: NO_STORE });
     }
-    const page = await readResolvedPage({ ...query.data, days });
+    const page = await readResolvedPage({ ...query.data, days, ...historySettings(config) });
     return NextResponse.json(page, {
       headers: page.unavailable ? NO_STORE : { "Cache-Control": `public, max-age=${STATUS_CACHE_SECONDS}` },
     });

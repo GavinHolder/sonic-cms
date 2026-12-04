@@ -539,6 +539,16 @@
   letter-spacing: 0;
   text-transform: none;
 }
+/* The times inside a group of short interruptions ("Show all 4 times"). */
+.blipList {
+  max-width: 70ch;
+  margin: 8px 0 0;
+  padding: 0 0 0 20px;
+  font-size: 14px;
+  color: var(--ns-muted);
+  font-variant-numeric: tabular-nums;
+}
+.blipList li + li { margin-top: 4px; }
 .pager {
   display: flex;
   flex-wrap: wrap;

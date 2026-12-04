@@ -4,7 +4,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 import type { StatusCard } from "@/lib/network-status";
 import { daysLabel } from "@/lib/status-notices";
 import { dayKeyOf, dayLabel, pageNumbers, pageRangeLabel } from "@/lib/status-history";
-import { resolvedRowCard } from "@/lib/status-history-public";
+import { blipsRowKey, resolvedRowCard } from "@/lib/status-history-public";
+import BlipsRow from "./BlipsRow";
 import type { ResolvedHistoryQuery } from "./useResolvedHistory";
 import styles from "./network-status.module.css";
 
@@ -82,11 +83,14 @@ export default function ResolvedHistory({ query, service, onPage, renderCard, fa
       </div>
     );
   } else {
-    const today = dayKeyOf(data.generatedAt);
+    // "Today" in the site timezone when the server says which day that is; otherwise the UTC day, as before.
+    const today = data.today ?? dayKeyOf(data.generatedAt);
     const groups = data.days.flatMap((day) => {
-      const cards = day.rows.flatMap((row) => {
+      const cards = day.rows.flatMap((row): ReactNode[] => {
+        // A group of short interruptions is one quiet row, not an incident card.
+        if (row.type === "blips") return [<BlipsRow key={blipsRowKey(day.day, row)} row={row} />];
         const card = resolvedRowCard(row, data.generatedAt);
-        return card === null ? [] : [card];
+        return card === null ? [] : [renderCard(card)];
       });
       if (cards.length === 0) return [];
       return [
@@ -95,7 +99,7 @@ export default function ResolvedHistory({ query, service, onPage, renderCard, fa
             {dayLabel(day.day, today)}
             <span className={styles.dayCount}>{cards.length} {cards.length === 1 ? "entry" : "entries"}</span>
           </h3>
-          {cards.map(renderCard)}
+          {cards}
         </div>,
       ];
     });

@@ -7,12 +7,16 @@
  * the record. `month` is "YYYY-MM" (none = all time); `q` searches the area,
  * places, services and message texts; `category` and `service` narrow the list.
  * A value that is present but wrong is a 400.
+ *
+ * Days, "today" and what a month covers follow the site timezone (the admin
+ * setting `statusTimezone`, UTC by default). Staff updates are never rolled up.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { errorResponse, requireRole } from "@/lib/api-middleware";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
-import { ADMIN_HISTORY_PAGE_SIZE, dayKeyOf } from "@/lib/status-history";
+import { readNavbarConfig } from "@/lib/navbar-config-server";
+import { ADMIN_HISTORY_PAGE_SIZE, dayKeyOf, historySettings } from "@/lib/status-history";
 import { adminHistoryQuerySchema, readHistoryQuery } from "@/lib/status-history-schemas";
 import { HistoryUnavailableError, listNoticeHistory } from "@/lib/status-history-server";
 import { noticeErrorResponse } from "@/lib/status-notices-http";
@@ -28,13 +32,14 @@ export async function GET(request: NextRequest) {
     if (!query.ok) return errorResponse("VALIDATION_ERROR", query.message, 400, query.field);
 
     const now = new Date();
+    const { timezone } = historySettings(await readNavbarConfig());
     const [history, services] = await Promise.all([
-      listNoticeHistory({ ...query.data, pageSize: ADMIN_HISTORY_PAGE_SIZE, includeDeleted: true }, now),
+      listNoticeHistory({ ...query.data, pageSize: ADMIN_HISTORY_PAGE_SIZE, includeDeleted: true, timezone }, now),
       getKnownStatusServices(),
     ]);
     return NextResponse.json(
       // `services` = the names offered in the service filter; `today` = the day "Today" is measured from.
-      { success: true, data: history, services: services.names, today: dayKeyOf(now) },
+      { success: true, data: history, services: services.names, today: dayKeyOf(now, timezone) },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

@@ -23,6 +23,10 @@
  *    are being read share that one read.
  * 2. Feed incident times are wall-clock text read as UTC (see lib/status-history.ts),
  *    so "30 days" for them is right to within the feed's offset from UTC.
+ * 3. The kept refs do not depend on the roll-up or the site timezone: rows, days
+ *    and pages are worked out from them on every request, with the settings the
+ *    request was given. A changed setting therefore shows on the very next
+ *    request and nothing kept here needs dropping for it.
  *
  * SEARCH TEXT: `searchText` is "" on rows stored before the column existed. It is
  * filled by every later write to the notice, and for the rest the first time
@@ -61,13 +65,17 @@ import {
 import { noticeSearchText, noticesFromRows } from "@/lib/status-notices-rows";
 import { noticeState, settleWithin } from "@/lib/status-notices-state";
 import {
+  HISTORY_DAY_ZONE,
+  NO_ROLLUP,
   PUBLIC_HISTORY_PAGE_SIZE,
   buildResolvedRows,
   dayKeyOf,
   groupByDay,
+  historyTimezone,
   monthRange,
   pageByDay,
   pageInfo,
+  type BlipRule,
   type DayGroup,
   type EndedNoticeRef,
   type FeedIncidentRef,
@@ -172,7 +180,7 @@ async function readResolvedWindow(fromMs: number, writes: number): Promise<Resol
     }),
     prisma.statusFeedIncident.findMany({
       where: { endedUtc: { gte: from } },
-      select: { id: true, service: true, serviceKey: true, startedAt: true, endedAt: true, endedUtc: true, seconds: true },
+      select: { id: true, service: true, serviceKey: true, startedAt: true, endedAt: true, endedUtc: true, seconds: true, dayKey: true },
       orderBy: { endedUtc: "desc" },
       take: RESOLVED_WINDOW_CAP,
     }),
@@ -198,7 +206,7 @@ async function readResolvedWindow(fromMs: number, writes: number): Promise<Resol
           }]
         : [],
     ),
-    incidents: incidents.map((row) => ({ ...row, endedMs: row.endedUtc.getTime() })),
+    incidents: incidents.map(({ dayKey, ...row }) => ({ ...row, startDay: dayKey, endedMs: row.endedUtc.getTime() })),
   };
   // Kept only if no write landed while it was being read.
   if (noticeState().writes === writes) state.window = window;
@@ -218,10 +226,10 @@ function resolvedRefs(window: ResolvedWindow, nowIso: string, service: string | 
   return { notices, incidents };
 }
 
-async function resolvedPage(page: number, service: string | null, now: Date, days: number): Promise<PublicResolvedPage> {
+async function resolvedPage(page: number, service: string | null, now: Date, days: number, rule: BlipRule, timezone: string): Promise<PublicResolvedPage> {
   const nowIso = now.toISOString();
   const refs = resolvedRefs(await loadResolvedWindow(now.getTime(), days), nowIso, service, days);
-  const paged = pageByDay(buildResolvedRows(refs.notices, refs.incidents), page, PUBLIC_HISTORY_PAGE_SIZE);
+  const paged = pageByDay(buildResolvedRows(refs.notices, refs.incidents, rule, timezone), page, PUBLIC_HISTORY_PAGE_SIZE);
 
   // Only the notices on this page are read in full, and read fresh: one removed or
   // reopened since the refs were kept is dropped here.
@@ -238,12 +246,22 @@ async function resolvedPage(page: number, service: string | null, now: Date, day
       day: day.day,
       rows: day.rows.flatMap((row): PublicResolvedRow[] => {
         if (row.type === "incident") return [{ type: "incident", id: row.id, service: row.service, startedAt: row.startedAt, endedAt: row.endedAt }];
+        if (row.type === "blips") {
+          // Whole minutes, rounded DOWN: a 299 s interruption in a group of "under 5 minutes" reads "4 min", never "5 min".
+          const items = row.items.map((item) => ({ startedAt: item.startedAt, minutes: Math.floor(item.seconds / 60) }));
+          return [{ type: "blips", service: row.service, limitMinutes: row.limitMinutes, items }];
+        }
         const notice = visible.get(row.id);
         return notice ? [{ type: "notice", notice }] : [];
       }),
     }))
     .filter((day) => day.rows.length > 0);
-  return { page: paged.page, pages: paged.pages, total: paged.total, perPage: paged.perPage, windowDays: days, generatedAt: nowIso, days: dayGroups };
+  return {
+    page: paged.page, pages: paged.pages, total: paged.total, perPage: paged.perPage, windowDays: days, generatedAt: nowIso,
+    // On UTC the answer is exactly the one from before the timezone setting: the page then reads "today" from generatedAt.
+    ...(timezone === HISTORY_DAY_ZONE ? {} : { today: dayKeyOf(now, timezone) }),
+    days: dayGroups,
+  };
 }
 
 /**
@@ -255,13 +273,19 @@ async function resolvedPage(page: number, service: string | null, now: Date, day
  * ASSUMPTIONS: `page` is a whole number (it is clamped to the pages there are);
  * `service` is a cleaned service name or null. Neither is trusted beyond that:
  * the name is only ever compared, never put into a query.
+ * `rule` (roll short automatic incidents into one row per service and day) and
+ * `timezone` (which day a row is listed under) are the admin settings as read
+ * by historySettings; left out, nothing is rolled up and days are UTC days.
  */
-export async function readResolvedPage(input: { page: number; service: string | null; days?: number; now?: Date }): Promise<PublicResolvedPage> {
+export async function readResolvedPage(input: {
+  page: number; service: string | null; days?: number; now?: Date; rule?: BlipRule; timezone?: string;
+}): Promise<PublicResolvedPage> {
   const now = input.now ?? new Date();
   // The admin setting, read again here so no caller can widen it past 30 days.
   const days = publicHistoryDays(input.days ?? PUBLIC_RESOLVED_DAYS);
+  const timezone = historyTimezone(input.timezone);
   const FAILED = Symbol("failed");
-  const work = resolvedPage(input.page, input.service, now, days).catch((error: unknown) => {
+  const work = resolvedPage(input.page, input.service, now, days, input.rule ?? NO_ROLLUP, timezone).catch((error: unknown) => {
     logFailure("The resolved history could not be read", error);
     return FAILED;
   });
@@ -283,11 +307,13 @@ export interface HistoryQuery {
   service?: string | null;
   /** Whether removed notices are listed too (marked `deleted`). */
   includeDeleted: boolean;
+  /** The site timezone: decides each notice's day and what a month covers. UTC when left out or not known. */
+  timezone?: string;
 }
 
 export interface HistoryNoticeRow {
   id: string;
-  /** The calendar day it was posted on (dayKeyOf). */
+  /** The calendar day it was posted on, in the site timezone (dayKeyOf). */
   day: string;
   createdAt: string;
   title: string;
@@ -317,7 +343,7 @@ function postedBy(row: { authorRef: string | null; authorName: string | null }):
 }
 
 function historyWhere(query: HistoryQuery): Prisma.StatusNoticeWhereInput {
-  const range = query.month ? monthRange(query.month) : null;
+  const range = query.month ? monthRange(query.month, historyTimezone(query.timezone)) : null;
   // Prisma sends `contains` to PostgreSQL as LIKE '%…%' without escaping, so the
   // LIKE wildcards (% and _) and the escape character are escaped here: a search
   // for "100%" then finds that text, not everything.
@@ -331,7 +357,7 @@ function historyWhere(query: HistoryQuery): Prisma.StatusNoticeWhereInput {
   };
 }
 
-function historyRow(row: StoredNotice, nowIso: string): HistoryNoticeRow[] {
+function historyRow(row: StoredNotice, nowIso: string, timezone: string): HistoryNoticeRow[] {
   const notice = noticesFromRows([row])[0];
   if (!notice) return [];
   const thread = noticeThread(notice);
@@ -339,7 +365,7 @@ function historyRow(row: StoredNotice, nowIso: string): HistoryNoticeRow[] {
   const minutes = endedAt === null ? null : Math.max(0, Math.round((Date.parse(endedAt) - Date.parse(notice.createdAt)) / 60_000));
   return [{
     id: notice.id,
-    day: dayKeyOf(notice.createdAt),
+    day: dayKeyOf(notice.createdAt, timezone),
     createdAt: notice.createdAt,
     title: noticeTitle(notice),
     typeLabel: noticeTypeLabel(notice),
@@ -409,7 +435,8 @@ export async function listNoticeHistory(query: HistoryQuery, now: Date = new Dat
       take: info.perPage,
     });
     const nowIso = now.toISOString();
-    return { ...info, days: groupByDay(rows.flatMap((row) => historyRow(row, nowIso))) };
+    const timezone = historyTimezone(query.timezone);
+    return { ...info, days: groupByDay(rows.flatMap((row) => historyRow(row, nowIso, timezone))) };
   } catch (error) {
     logFailure("The update history could not be read", error);
     throw new HistoryUnavailableError();
