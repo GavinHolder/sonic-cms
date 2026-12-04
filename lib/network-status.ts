@@ -226,6 +226,8 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The same month names, for other date wording on the status page (lib/maintenance-window.ts). */
+export const STATUS_MONTHS: readonly string[] = MONTHS;
 
 export interface WallClock { year: number; month: number; day: number; hour: number; minute: number; second: number }
 

@@ -195,6 +195,9 @@ export interface NoticePlaceRow { label: string; names: string[] }
 
 type PlaceSource = { area: string; places?: NoticePlaces };
 
+/** The label of the towers row. areaBadges reads it to tell a tower from an area. */
+const TOWER_ROW_LABEL = "Wireless towers";
+
 /**
  * THE one rule for "where is this notice about": the rows shown under a notice,
  * in order (fibre areas, towers, then the free-text other area). Rows with
@@ -203,10 +206,23 @@ type PlaceSource = { area: string; places?: NoticePlaces };
 export function noticePlaceRows(notice: PlaceSource): NoticePlaceRow[] {
   const rows: NoticePlaceRow[] = [
     { label: "Fibre areas", names: (notice.places?.fibre ?? []).map((p) => p.name) },
-    { label: "Wireless towers", names: (notice.places?.towers ?? []).map((p) => p.name) },
+    { label: TOWER_ROW_LABEL, names: (notice.places?.towers ?? []).map((p) => p.name) },
     { label: "Other", names: notice.area !== "" ? [notice.area] : [] },
   ];
   return rows.filter((row) => row.names.length > 0);
+}
+
+/** One badge in a card header: a wireless tower, or an area (a fibre area or the free-text other area). */
+export interface AreaBadge { kind: "area" | "tower"; name: string }
+
+/** Badges shown in a card header before "+N more" is pressed. */
+export const AREA_BADGES_SHOWN = 3;
+
+/** The badges for a notice's place rows (see noticePlaceRows), in the same order. */
+export function areaBadges(rows: readonly NoticePlaceRow[]): AreaBadge[] {
+  return rows.flatMap((row) =>
+    row.names.map((name): AreaBadge => ({ kind: row.label === TOWER_ROW_LABEL ? "tower" : "area", name })),
+  );
 }
 
 /** Every place name on a notice, in order: fibre areas, towers, then the other area. */
