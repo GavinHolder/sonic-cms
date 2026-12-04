@@ -25,6 +25,7 @@ import AdmZip from "adm-zip"
 import fs from "fs"
 import path from "path"
 import { Readable } from "stream"
+import { DANGEROUS_EXTENSIONS } from "@/lib/media/serve-headers"
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -349,6 +350,88 @@ export function getBackupPath(filename: string): string {
   return filePath
 }
 
+/** The parts of a ZIP entry that restoring an upload needs (satisfied by adm-zip entries). */
+interface UploadZipEntry {
+  entryName: string
+  isDirectory: boolean
+  /** External file attributes; the high 16 bits hold the Unix mode when present. */
+  attr: number
+  getData(): Buffer
+}
+
+/**
+ * Where an `uploads/…` backup entry may be written, or null when it must be skipped.
+ *
+ * ASSUMPTIONS:
+ * 1. A backup ZIP is untrusted input: entry names can contain `..`, absolute paths or NULs.
+ * 2. Only entries named `uploads/<something>` are upload files.
+ *
+ * FAILURE MODES (all → null, entry skipped):
+ * - Resolved destination is not strictly inside `uploadsDir` (path traversal).
+ * - Extension is one that is never served as content (DANGEROUS_EXTENSIONS).
+ */
+export function resolveUploadRestorePath(uploadsDir: string, entryName: string): string | null {
+  if (!entryName.startsWith("uploads/") || entryName.includes("\0")) return null
+  const relPath = entryName.replace("uploads/", "")
+  const root = path.resolve(uploadsDir)
+  const resolved = path.resolve(root, relPath)
+  if (!resolved.startsWith(root + path.sep)) return null
+
+  const name = path.basename(resolved)
+  const dot = name.lastIndexOf(".")
+  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : ""
+  if ((DANGEROUS_EXTENSIONS as readonly string[]).includes(ext)) return null
+  return resolved
+}
+
+/** True when `target` exists and is a symbolic link. */
+function isSymlink(target: string): boolean {
+  try {
+    return fs.lstatSync(target).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Write the upload files of a backup into `uploadsDir`. Returns how many were written.
+ *
+ * FAILURE MODES (entry skipped, restore continues):
+ * - Directory entries and symlink entries.
+ * - Anything resolveUploadRestorePath refuses (outside the folder, dangerous extension).
+ * - Destination, or a folder on the way to it, is a symlink leading out of `uploadsDir`.
+ */
+export function restoreUploadEntries(entries: Iterable<UploadZipEntry>, uploadsDir: string): number {
+  const S_IFMT = 0o170000
+  const S_IFLNK = 0o120000
+  const realRoot = fs.realpathSync(uploadsDir)
+  let written = 0
+
+  for (const entry of entries) {
+    if (entry.isDirectory) continue
+    if ((((entry.attr >>> 16) & S_IFMT) >>> 0) === S_IFLNK) continue
+
+    const destPath = resolveUploadRestorePath(uploadsDir, entry.entryName)
+    if (!destPath) continue
+
+    // Never follow an existing symlink (folder or file) out of the uploads directory.
+    const root = path.resolve(uploadsDir)
+    let viaSymlink = isSymlink(destPath)
+    for (let dir = path.dirname(destPath); !viaSymlink && dir !== root; dir = path.dirname(dir)) {
+      viaSymlink = isSymlink(dir)
+    }
+    if (viaSymlink) continue
+
+    ensureDir(path.dirname(destPath))
+    const realParent = fs.realpathSync(path.dirname(destPath))
+    if (realParent !== realRoot && !realParent.startsWith(realRoot + path.sep)) continue
+
+    fs.writeFileSync(destPath, entry.getData())
+    written++
+  }
+  return written
+}
+
 /**
  * Restore from a ZIP buffer.
  *
@@ -482,16 +565,8 @@ export async function restoreFromZip(
       }
     }
 
-    // Extract upload files from ZIP
-    const zipEntries = zip.getEntries()
-    for (const entry of zipEntries) {
-      if (entry.entryName.startsWith("uploads/") && !entry.isDirectory) {
-        const relPath = entry.entryName.replace("uploads/", "")
-        const destPath = path.join(UPLOADS_DIR, relPath)
-        ensureDir(path.dirname(destPath))
-        fs.writeFileSync(destPath, entry.getData())
-      }
-    }
+    // Extract upload files from ZIP (only into the uploads folder — see restoreUploadEntries)
+    restoreUploadEntries(zip.getEntries(), UPLOADS_DIR)
   }
 
   // 7. Restore config files if settings category selected

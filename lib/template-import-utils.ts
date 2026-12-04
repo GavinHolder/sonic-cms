@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { mkdir, writeFile } from "fs/promises";
+import { mkdir } from "fs/promises";
 import { join } from "path";
 import AdmZip from "adm-zip";
 import { NextResponse } from "next/server";
@@ -93,14 +93,23 @@ export async function uploadImageBuffer(buffer: Buffer, entryName: string): Prom
   return `/images/uploads/${outName}`;
 }
 
+/**
+ * Store an SVG from an imported template. The SVG is client-supplied, so it is never written
+ * to the served uploads folder as-is: it goes through the same image pipeline as every other
+ * imported image and only the WebP result is stored.
+ *
+ * ASSUMPTIONS:
+ * 1. Imported SVGs are used as images (<img>, CSS url()); the template's references are
+ *    rewritten to a {{cms.media.*}} token that resolves to the returned URL, so the change
+ *    of extension is transparent to the template.
+ *
+ * FAILURE MODES:
+ * - Not a decodable image → sharp throws → the caller records it in uploadErrors; nothing stored.
+ * - Template relied on SVG-only behaviour (inline <use href>, scaling a tiny icon up) → that
+ *   reference gets a raster image at the SVG's own size instead.
+ */
 export async function uploadSvgBuffer(buffer: Buffer, entryName: string): Promise<string> {
-  await mkdir(UPLOAD_DIR, { recursive: true });
-  const rawFilename = (entryName.split("/").pop() ?? "upload").replace(/[^a-zA-Z0-9._-]/g, "_");
-  const base = rawFilename.split(".").slice(0, -1).join(".") || "upload";
-  const timestamp = Date.now();
-  const outName = `${base}-${timestamp}.svg`;
-  await writeFile(join(UPLOAD_DIR, outName), buffer);
-  return `/images/uploads/${outName}`;
+  return uploadImageBuffer(buffer, entryName);
 }
 
 export function replaceLocalRef(content: string, filename: string, replacement: string): string {
