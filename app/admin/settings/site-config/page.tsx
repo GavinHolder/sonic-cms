@@ -107,12 +107,17 @@ function SiteConfigForm() {
       const fd = new FormData();
       fd.append("file", file);
       const res = await fetch("/api/media/upload-simple", { method: "POST", body: fd });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        // Show the server's reason when it gives one (e.g. unsupported file content).
+        const body: { error?: unknown } | null = await res.json().catch(() => null);
+        throw new Error(typeof body?.error === "string" ? body.error : "");
+      }
       const { url } = await res.json();
       set(field, url);
       toast.success("Image uploaded");
-    } catch {
-      toast.error("Upload failed");
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "";
+      toast.error(reason ? `Upload failed: ${reason}` : "Upload failed");
     } finally {
       setter(false);
     }
