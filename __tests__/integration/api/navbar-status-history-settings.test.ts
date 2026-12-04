@@ -142,8 +142,6 @@ describe('PATCH /api/navbar — status history settings', () => {
     const saved = { ...defaultNavbarConfig, statusBlipRollup: true, statusBlipMinutes: 2, statusTimezone: 'Europe/London' } satisfies NavbarConfig
     readMock.mockResolvedValue(saved)
     expect((await PATCH(patch({ ...saved, statusStyle: 'icon' }))).status).toBe(200)
-    const { updatedAt: _updatedAt, ...rest } = written()
-    const { updatedAt: _before, ...expected } = { ...saved, statusStyle: 'icon' } as Record<string, unknown>
-    expect(rest).toEqual(expected)
+    expect({ ...written(), updatedAt: '' }).toEqual({ ...saved, statusStyle: 'icon', updatedAt: '' })
   })
 })
