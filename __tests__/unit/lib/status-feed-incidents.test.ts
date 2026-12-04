@@ -6,7 +6,7 @@ vi.mock('@/lib/prisma', async () => {
 })
 
 import { fakeDb } from '../../helpers/fake-status-db'
-import { feedIncidentRows, persistFeedIncidents } from '@/lib/status-feed-incidents'
+import { feedIncidentRows, feedIncidentsWithin, persistFeedIncidents } from '@/lib/status-feed-incidents'
 
 const incident = (group: string, startedAt: string | null, endedAt: string | null) => ({ group, startedAt, endedAt })
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -17,6 +17,37 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
 afterEach(() => vi.restoreAllMocks())
+
+describe('feedIncidentsWithin', () => {
+  const NOW = '2026-12-04T12:00:00.000Z'
+  const list = [
+    incident('Fibre', '2026-12-04 09:00:00', '2026-12-04 10:00:00'),
+    incident('Core', '2026-11-27 11:00:00', '2026-11-27 12:00:00'),
+    incident('Voice', '2026-11-27 11:00:00', '2026-11-27 11:59:59'),
+    incident('Wireless', '2026-10-01 00:00:00', '2026-10-01 01:00:00'),
+  ]
+
+  it('at 30 days (the most there is) the list is passed on untouched', () => {
+    expect(feedIncidentsWithin(list, NOW, 30)).toBe(list)
+    expect(JSON.stringify(feedIncidentsWithin(list, NOW, 30))).toBe(JSON.stringify(list))
+    expect(feedIncidentsWithin(list, NOW, 31)).toBe(list)
+    expect(feedIncidentsWithin(list, NOW, NaN)).toBe(list)
+  })
+
+  it('below 30 days keeps what ended inside the window: exactly N days ago is still in', () => {
+    expect(feedIncidentsWithin(list, NOW, 7).map((i) => i.group)).toEqual(['Fibre', 'Core'])
+    expect(feedIncidentsWithin(list, NOW, 1).map((i) => i.group)).toEqual(['Fibre'])
+    expect(feedIncidentsWithin(list, NOW, 0).map((i) => i.group)).toEqual(['Fibre'])
+  })
+
+  it('keeps an incident whose end cannot be read, and never changes the list it is given', () => {
+    const odd = [incident('Fibre', '2026-12-04 09:00:00', null), incident('Core', 'x', 'not a time'), ...list]
+    const copy = JSON.stringify(odd)
+    expect(feedIncidentsWithin(odd, NOW, 7).map((i) => i.group)).toEqual(['Fibre', 'Core', 'Fibre', 'Core'])
+    expect(JSON.stringify(odd)).toBe(copy)
+    expect(feedIncidentsWithin([], NOW, 7)).toEqual([])
+  })
+})
 
 describe('feedIncidentRows', () => {
   it('keeps the feed text as sent and works out the length, end and day', () => {

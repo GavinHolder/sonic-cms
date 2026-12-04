@@ -23,7 +23,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { parseWallClock, type NetworkStatus, type RecentIncident } from "@/lib/network-status";
-import { serviceKey } from "@/lib/status-notices";
+import { MAX_PUBLIC_RESOLVED_DAYS, publicHistoryDays, serviceKey } from "@/lib/status-notices";
 
 export interface FeedIncidentRow {
   service: string;
@@ -59,6 +59,26 @@ export function feedIncidentRows(incidents: readonly RecentIncident[]): FeedInci
     });
   }
   return [...rows.values()];
+}
+
+/**
+ * The feed's ended incidents visitors may see in the live status answer: those
+ * that ended in the last `days` days (the admin setting), by the same cut-off as
+ * the staff notices (toPublicNotices) and the paged list. Pure; the list given
+ * is never changed.
+ *
+ * At the longest setting the list is returned as it is: the answer is then
+ * exactly what the feed sent, as before the setting existed. An incident whose
+ * end cannot be read is kept (it was always shown, and it cannot be dated).
+ */
+export function feedIncidentsWithin(incidents: RecentIncident[], now: string, days: number): RecentIncident[] {
+  const window = publicHistoryDays(days);
+  if (window >= MAX_PUBLIC_RESOLVED_DAYS) return incidents;
+  const cutoff = Date.parse(now) - window * 24 * 60 * 60 * 1000;
+  return incidents.filter((incident) => {
+    const end = parseWallClock(incident.endedAt);
+    return !end || Date.UTC(end.year, end.month - 1, end.day, end.hour, end.minute, end.second) >= cutoff;
+  });
 }
 
 const MAX_REMEMBERED = 500;
