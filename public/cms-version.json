@@ -1,12 +1,12 @@
 {
-  "version": "1.86.0",
+  "version": "1.87.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-04",
   "changelog": {
     "features": [
-      "Public status page: option to group short interruptions (under 2, 5, 10 or 15 minutes) into one row per service and day on the Resolved tab. Off by default",
-      "New site timezone setting for which day a status update is listed under (default UTC). Automatically detected incidents keep the date sent by the status feed",
-      "One shared timezone helper for the status history and the Telegram plugin"
+      "Public status page: affected areas show as badges in the card header (areas filled, towers outlined, \"+N more\" for long lists)",
+      "Cards with area badges are titled by service and type, for example \"Fibre outage\" or \"Planned maintenance\"",
+      "Scheduled maintenance shows a prominent window band with the date, start and end times, duration, a live countdown and progress"
     ],
     "bugfixes": [],
     "breaking": []

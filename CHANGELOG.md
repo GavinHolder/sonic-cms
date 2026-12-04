@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-04] v1.87.0 — Area badges and maintenance window on status cards
+
+### Added
+- Public status page: the places an incident affects now show as badges at the top right of its card. Fibre areas are filled, wireless towers are outlined, and a free-text area shows in full. The first three show; "+N more" opens the rest.
+- Maintenance cards show a prominent window band: the date, the start and end times, how long the work lasts, and a live countdown ("Starts in…", then "Ends in…" with a progress bar). Work that runs past its planned end reads "Past planned end time". Completed maintenance keeps the band without the countdown.
+
+### Changed
+- A card with area badges is titled by service and type, for example "Fibre outage" or "Planned maintenance", because the place is in the badges. The list of places under the messages is gone.
+- On a maintenance card with a window band, the line under the title reads the phase and the services, for example "Scheduled • Fibre".
+
+### Notes
+- Cards with no places and no maintenance window look exactly as in v1.86.0. The website notice bar, Telegram and the admin pages are not changed.
+
+---
+
 ## [2026-12-04] v1.86.0 — Grouped short interruptions and site timezone
 
 ### Added
