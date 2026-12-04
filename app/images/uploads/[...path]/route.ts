@@ -1,21 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createReadStream, existsSync, statSync } from "fs";
-import { join, extname, resolve, sep } from "path";
+import { join, resolve, sep } from "path";
 import { Readable } from "stream";
+import { mediaServeHeaders } from "@/lib/media/serve-headers";
 
 const UPLOAD_DIR = resolve(process.cwd(), "public", "images", "uploads");
-
-const MIME: Record<string, string> = {
-  ".webp": "image/webp",
-  ".jpg":  "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".png":  "image/png",
-  ".gif":  "image/gif",
-  ".svg":  "image/svg+xml",
-  ".mp4":  "video/mp4",
-  ".webm": "video/webm",
-  ".pdf":  "application/pdf",
-};
 
 export async function GET(
   _req: NextRequest,
@@ -38,17 +27,11 @@ export async function GET(
     return new NextResponse(null, { status: 404 });
   }
 
-  const ext = extname(segments[segments.length - 1]).toLowerCase();
-  const contentType = MIME[ext] ?? "application/octet-stream";
-
   const readable = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
 
   return new NextResponse(readable, {
     status: 200,
-    headers: {
-      "Content-Type": contentType,
-      "Content-Length": String(stat.size),
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
+    // Typed from a fixed extension map, nosniff always, unknown extensions as downloads.
+    headers: mediaServeHeaders(segments[segments.length - 1], stat.size),
   });
 }
