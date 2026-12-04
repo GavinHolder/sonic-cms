@@ -19,6 +19,20 @@ const comparable = (value: unknown): unknown => (value instanceof Date ? value.g
 const same = (have: unknown, want: unknown): boolean =>
   want === null ? have === null || have === undefined : comparable(have) === comparable(want)
 
+/** `contains` as PostgreSQL runs it (LIKE '%...%'): % and _ are wildcards unless a backslash comes first. */
+function likeContains(have: string, pattern: string): boolean {
+  const literal = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  let source = ''
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]
+    if (c === '\\' && i + 1 < pattern.length) source += literal(pattern[++i])
+    else if (c === '%') source += '[\\s\\S]*'
+    else if (c === '_') source += '[\\s\\S]'
+    else source += literal(c)
+  }
+  return new RegExp(source).test(have)
+}
+
 /** The operators the store uses: in, not, gte, gt, lte, lt, has (lists), contains (text), and OR / AND lists. */
 function matches(row: Row, where: Where = {}): boolean {
   return Object.entries(where).every(([key, want]) => {
@@ -39,7 +53,7 @@ function matches(row: Row, where: Where = {}): boolean {
       if ('lte' in rule) checks.push(ordered && number(have) <= number(rule.lte))
       if ('lt' in rule) checks.push(ordered && number(have) < number(rule.lt))
       if ('has' in rule) checks.push(Array.isArray(have) && have.includes(rule.has))
-      if (typeof rule.contains === 'string') checks.push(typeof have === 'string' && have.includes(rule.contains))
+      if (typeof rule.contains === 'string') checks.push(typeof have === 'string' && likeContains(have, rule.contains))
       if (checks.length > 0) return checks.every(Boolean)
     }
     return same(have, want)

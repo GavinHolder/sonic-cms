@@ -19,7 +19,8 @@
  *    together, so its small refs (id + times, no text) are read for that window
  *    only, at most RESOLVED_WINDOW_CAP per table, and only the notices of the
  *    page asked for are read in full. The refs are kept for 30 s and dropped at
- *    once when this process writes a notice.
+ *    once when this process writes a notice. Requests that arrive while the refs
+ *    are being read share that one read.
  * 2. Feed incident times are wall-clock text read as UTC (see lib/status-history.ts),
  *    so "30 days" for them is right to within the feed's offset from UTC.
  *
@@ -101,6 +102,8 @@ interface ResolvedWindow { at: number; writes: number; fromMs: number; notices: 
 
 interface HistoryState {
   window: ResolvedWindow | null;
+  /** The read of the refs that is running now, shared by every request it suits. */
+  windowLoading: { at: number; writes: number; fromMs: number; promise: Promise<ResolvedWindow> } | null;
   /** True once no row with an empty search text is left. */
   searchReady: boolean;
   filling: Promise<void> | null;
@@ -110,7 +113,7 @@ interface HistoryState {
 // On globalThis for the same reason as lib/status-notices-state.ts: the module may be loaded twice.
 function historyState(): HistoryState {
   const holder = globalThis as { __statusHistory?: HistoryState };
-  holder.__statusHistory ??= { window: null, searchReady: false, filling: null, lastLogAt: 0 };
+  holder.__statusHistory ??= { window: null, windowLoading: null, searchReady: false, filling: null, lastLogAt: 0 };
   return holder.__statusHistory;
 }
 
@@ -129,15 +132,28 @@ const isCategory = (value: string): value is NoticeCategory => (NOTICE_CATEGORIE
  * The refs of everything that may have ended inside the window: a superset,
  * narrowed exactly by resolvedRefs with the same rule the status page uses.
  */
-async function loadResolvedWindow(nowMs: number, days: number): Promise<ResolvedWindow> {
+function loadResolvedWindow(nowMs: number, days: number): Promise<ResolvedWindow> {
   const state = historyState();
   const writes = noticeState().writes;
   // One day of slack, so a window kept for 30 s (and a feed in another zone) never misses a row at the edge.
   const fromMs = nowMs - (days + 1) * DAY_MS;
+  const suits = (other: { writes: number; fromMs: number }) => other.writes === writes && Math.abs(other.fromMs - fromMs) < 60 * 60 * 1000;
   const kept = state.window;
-  if (kept && kept.writes === writes && Date.now() - kept.at < RESOLVED_WINDOW_CACHE_MS && Math.abs(kept.fromMs - fromMs) < 60 * 60 * 1000) {
-    return kept;
-  }
+  if (kept && suits(kept) && Date.now() - kept.at < RESOLVED_WINDOW_CACHE_MS) return Promise.resolve(kept);
+  // One read shared by everyone who asks while it runs (as sharedQuery does in
+  // lib/status-notices-server.ts). A read older than the time a request waits is
+  // not joined, so one hung read cannot hold up every later request.
+  const loading = state.windowLoading;
+  if (loading && suits(loading) && Date.now() - loading.at < HISTORY_READ_TIMEOUT_MS) return loading.promise;
+  const promise = readResolvedWindow(fromMs, writes).finally(() => {
+    if (state.windowLoading?.promise === promise) state.windowLoading = null;
+  });
+  state.windowLoading = { at: Date.now(), writes, fromMs, promise };
+  return promise;
+}
+
+async function readResolvedWindow(fromMs: number, writes: number): Promise<ResolvedWindow> {
+  const state = historyState();
   const from = new Date(fromMs);
   const [notices, incidents] = await Promise.all([
     prisma.statusNotice.findMany({
@@ -302,7 +318,10 @@ function postedBy(row: { authorRef: string | null; authorName: string | null }):
 
 function historyWhere(query: HistoryQuery): Prisma.StatusNoticeWhereInput {
   const range = query.month ? monthRange(query.month) : null;
-  const q = (query.q ?? "").trim().toLowerCase().slice(0, MAX_HISTORY_SEARCH);
+  // Prisma sends `contains` to PostgreSQL as LIKE '%…%' without escaping, so the
+  // LIKE wildcards (% and _) and the escape character are escaped here: a search
+  // for "100%" then finds that text, not everything.
+  const q = (query.q ?? "").trim().toLowerCase().slice(0, MAX_HISTORY_SEARCH).replace(/[\\%_]/g, (c) => `\\${c}`);
   return {
     ...(query.includeDeleted ? {} : { deletedAt: null }),
     ...(range ? { createdAt: { gte: range.from, lt: range.to } } : {}),

@@ -206,6 +206,52 @@ describe('readResolvedPage — the public list', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect((await answer).unavailable).toBe(true)
   })
+
+  it('requests that arrive together share one read of the refs', async () => {
+    await resolved('a', DAY)
+    await feed('Fibre', 2 * DAY)
+    const [first, second, other] = await Promise.all([
+      readResolvedPage({ page: 1, service: null, now: NOW }),
+      readResolvedPage({ page: 1, service: null, now: NOW }),
+      readResolvedPage({ page: 1, service: 'Wireless', now: NOW }),
+    ])
+    expect(keysOf(first)).toEqual(['a', 'feed:Fibre'])
+    expect(keysOf(second)).toEqual(['a', 'feed:Fibre'])
+    expect(keysOf(other)).toEqual([])
+    expect(fakeDb.calls.filter((c) => c === 'statusFeedIncident.findMany')).toHaveLength(1)
+    // The refs once, then each page's own notices (the Wireless page has none to read).
+    expect(fakeDb.calls.filter((c) => c === 'statusNotice.findMany')).toHaveLength(3)
+  })
+
+  it('a shared read is not joined once a write has landed or the window differs', async () => {
+    await resolved('a', DAY)
+    const before = readResolvedPage({ page: 1, service: null, now: NOW })
+    noticeState().writes += 1
+    const after = readResolvedPage({ page: 1, service: null, now: NOW })
+    const week = readResolvedPage({ page: 1, service: null, days: 7, now: NOW })
+    await Promise.all([before, after, week])
+    expect(fakeDb.calls.filter((c) => c === 'statusFeedIncident.findMany')).toHaveLength(3)
+  })
+
+  it('a shared read that failed is not kept: the next request reads again', async () => {
+    await resolved('a', DAY)
+    fakeDb.failOn = (call) => (call === 'statusFeedIncident.findMany' ? new Error('boom') : null)
+    const failed = await Promise.all([readResolvedPage({ page: 1, service: null, now: NOW }), readResolvedPage({ page: 1, service: null, now: NOW })])
+    expect(failed.map((page) => page.unavailable)).toEqual([true, true])
+    fakeDb.failOn = null
+    expect(keysOf(await readResolvedPage({ page: 1, service: null, now: NOW }))).toEqual(['a'])
+  })
+
+  it('a read that hangs is not joined by later requests', async () => {
+    vi.useFakeTimers()
+    await resolved('a', DAY)
+    fakeDb.hold = new Promise(() => undefined)
+    const stuck = readResolvedPage({ page: 1, service: null, now: NOW })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect((await stuck).unavailable).toBe(true)
+    fakeDb.hold = null
+    expect(keysOf(await readResolvedPage({ page: 1, service: null, now: NOW }))).toEqual(['a'])
+  })
 })
 
 describe('listNoticeHistory — the admin list', () => {
@@ -291,6 +337,20 @@ describe('listNoticeHistory — the admin list', () => {
     // Filled once: later searches do not look for empty rows again.
     const fills = fakeDb.finds.filter((f) => (f.where as { searchText?: unknown }).searchText === '')
     expect(fills).toHaveLength(2)
+  })
+
+  it('searches for % and _ and a backslash as plain characters, not as wildcards', async () => {
+    await put('percent', { searchText: 'speed is 100% down' })
+    await put('plain', { searchText: 'speed is 1000 down', createdAt: ago(DAY) })
+    await put('under', { searchText: 'node core_a is down', createdAt: ago(2 * DAY) })
+    await put('dash', { searchText: 'node core-a is down', createdAt: ago(3 * DAY) })
+    await put('slash', { searchText: 'path c:\\temp is full', createdAt: ago(4 * DAY) })
+    expect(idsOf(await listNoticeHistory({ ...ALL, q: '100%' }, NOW))).toEqual(['percent'])
+    expect(idsOf(await listNoticeHistory({ ...ALL, q: '%' }, NOW))).toEqual(['percent'])
+    expect(idsOf(await listNoticeHistory({ ...ALL, q: 'core_a' }, NOW))).toEqual(['under'])
+    expect(idsOf(await listNoticeHistory({ ...ALL, q: '_' }, NOW))).toEqual(['under'])
+    expect(idsOf(await listNoticeHistory({ ...ALL, q: 'c:\\temp' }, NOW))).toEqual(['slash'])
+    expect(fakeDb.finds.at(-1)).toMatchObject({ where: { searchText: { contains: 'c:\\\\temp' } } })
   })
 
   it('the fill never overwrites text a write has already stored', async () => {
