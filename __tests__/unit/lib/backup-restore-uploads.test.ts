@@ -9,7 +9,7 @@ import path from 'node:path'
 vi.mock('@/lib/prisma', () => ({ default: {} }))
 
 import { resolveUploadRestorePath, restoreUploadEntries } from '@/lib/backup'
-import { DANGEROUS_EXTENSIONS } from '@/lib/media/serve-headers'
+import { SAFE_UPLOAD_EXTENSIONS } from '@/lib/media/serve-headers'
 
 const root = mkdtempSync(path.join(tmpdir(), 'backup-restore-'))
 const UPLOADS = path.join(root, 'public', 'images', 'uploads')
@@ -77,13 +77,24 @@ describe('resolveUploadRestorePath', () => {
     )
   })
 
-  it('refuses every dangerous extension, in any letter case', () => {
-    for (const ext of DANGEROUS_EXTENSIONS) {
+  it('restores only the safe extensions, in any letter case', () => {
+    for (const ext of SAFE_UPLOAD_EXTENSIONS) {
+      expect(resolveUploadRestorePath(UPLOADS, `uploads/a.${ext}`), ext).toBe(path.join(UPLOADS, `a.${ext}`))
+      expect(resolveUploadRestorePath(UPLOADS, `uploads/a.${ext.toUpperCase()}`), ext).toBe(
+        path.join(UPLOADS, `a.${ext.toUpperCase()}`)
+      )
+    }
+    for (const ext of [
+      'svg', 'svgz', 'html', 'htm', 'xhtml', 'xml', 'js', 'mjs', 'css', 'upload',
+      'shtml', 'xht', 'xsl', 'xsd', 'rdf', 'rss', 'atom', 'mathml', 'php', 'txt', 'json', 'mov', 'tiff',
+    ]) {
       expect(resolveUploadRestorePath(UPLOADS, `uploads/a.${ext}`), ext).toBeNull()
       expect(resolveUploadRestorePath(UPLOADS, `uploads/a.${ext.toUpperCase()}`), ext).toBeNull()
       expect(resolveUploadRestorePath(UPLOADS, `uploads/nested/a.png.${ext}`), ext).toBeNull()
     }
     expect(resolveUploadRestorePath(UPLOADS, 'uploads/.svg')).toBeNull()
+    expect(resolveUploadRestorePath(UPLOADS, 'uploads/noext')).toBeNull()
+    expect(resolveUploadRestorePath(UPLOADS, 'uploads/a.')).toBeNull()
     expect(resolveUploadRestorePath(UPLOADS, 'uploads/a.svg.png')).toBe(path.join(UPLOADS, 'a.svg.png'))
   })
 })
@@ -101,6 +112,9 @@ describe('restoreUploadEntries', () => {
         entry('uploads/logo.svg'),
         entry('uploads/page.HTML'),
         entry('uploads/x-1.upload'),
+        entry('uploads/page.shtml'),
+        entry('uploads/feed.rss'),
+        entry('uploads/noext'),
         entry('uploads/dir/', { isDirectory: true }),
         entry('uploads/link.png', { attr: (0o120777 << 16) >>> 0 }),
         entry('config/site.json'),

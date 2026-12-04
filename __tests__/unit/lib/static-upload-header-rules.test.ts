@@ -4,7 +4,7 @@ import { modifyRouteRegex } from 'next/dist/lib/redirect-status'
 import { checkCustomRoutes } from 'next/dist/lib/load-custom-routes'
 import nextConfig from '@/next.config'
 import {
-  DANGEROUS_EXTENSIONS,
+  SAFE_UPLOAD_EXTENSIONS,
   DOWNLOAD_ONLY_HEADERS,
   staticUploadHeaderRules,
   type HeaderRule,
@@ -87,6 +87,13 @@ describe('next.config.ts headers()', () => {
 
 describe('upload header rules — which URLs get which headers', () => {
   const rules = staticUploadHeaderRules()
+  const SAFE = ['webp', 'jpg', 'jpeg', 'png', 'gif', 'ico', 'avif', 'mp4', 'webm', 'pdf', 'glb']
+  const pct = (text: string) =>
+    Array.from(text, (ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, '0')}`).join('')
+
+  it('the safe list is the agreed one, defined once in lib/media/serve-headers.ts', () => {
+    expect([...SAFE_UPLOAD_EXTENSIONS].sort()).toEqual([...SAFE].sort())
+  })
 
   const untouched = [
     '/',
@@ -97,6 +104,7 @@ describe('upload header rules — which URLs get which headers', () => {
     '/images/logo.svg',
     '/images/icons/a.svg',
     '/logo.svg',
+    '/page.shtml',
     '/flexible-designer.html',
     '/flexible-render-rules.js',
     '/_next/static/chunks/main.js',
@@ -112,84 +120,97 @@ describe('upload header rules — which URLs get which headers', () => {
     '/favicon.ico',
     '/robots.txt',
     '/sitemap.xml',
+    '/noext',
   ]
   it.each(untouched)('%s → no headers (outside the two upload folders)', (url) => {
     expect(headersFor(rules, url)).toEqual({})
   })
 
   const safe = [
-    '/uploads/a.png',
-    '/uploads/a.jpg',
-    '/uploads/a.jpeg',
-    '/uploads/a.webp',
-    '/uploads/a.gif',
-    '/uploads/a.ico',
-    '/uploads/a.mp4',
-    '/uploads/a.webm',
-    '/uploads/a.pdf',
-    '/uploads/A.PNG',
+    ...SAFE.flatMap((ext) => [
+      `/uploads/a.${ext}`,
+      `/images/uploads/a.${ext}`,
+      `/uploads/a.${ext.toUpperCase()}`,
+      `/images/uploads/nested/deep/a.${ext[0].toUpperCase()}${ext.slice(1)}`,
+      // percent-encoded dot and/or extension: the decoded file really has this extension
+      `/uploads/a%2E${ext}`,
+      `/uploads/a%2e${ext.toUpperCase()}`,
+      `/uploads/a.${pct(ext)}`,
+      `/images/uploads/a${pct('.' + ext.toUpperCase())}`,
+    ]),
     '/uploads/1733300000000-ab12cd.png',
     '/uploads/thumb-1733300000000-ab12cd.jpg',
     '/uploads/volt-3d/cma1b2c3_v1.glb',
     '/uploads/my%20photo.png',
     '/uploads/a.svg.png',
-    '/uploads/svg',
+    '/uploads/a.shtml.png',
+    '/uploads/a.html.pdf',
     '/uploads/html/a.png',
-    '/uploads/a.svgx',
-    '/uploads/a.xsvg',
-    '/uploads/a.json',
-    '/uploads/a.txt',
-    '/uploads/a.jsx',
-    '/uploads/a.csv',
-    '/uploads/noext',
-    '/uploads/',
-    '/images/uploads/a.png',
+    '/uploads/.png',
     '/images/uploads/logo-1733300000000.webp',
     '/images/uploads/clip-1733300000000.mp4',
     '/images/uploads/doc-1733300000000.pdf',
     '/images/uploads/favicon.ico',
     '/images/uploads/nested/deep/a.webp',
     '/Images/Uploads/a.png',
+    '/%75ploads/a.png',
+    '/uploads%2Fa.png',
+    '/images%2Fuploads%2Fa.webp',
   ]
   it.each(safe)('%s → nosniff only (type, caching and ranges left to the static handler)', (url) => {
     expect(headersFor(rules, url)).toEqual(NOSNIFF)
   })
 
-  const dangerous = [
-    ...DANGEROUS_EXTENSIONS.flatMap((ext) => [
+  const download = [
+    ...[
+      'svg', 'svgz', 'html', 'htm', 'xhtml', 'xml', 'js', 'mjs', 'css', 'upload',
+      'shtml', 'xht', 'xsl', 'xslt', 'xsd', 'rdf', 'rss', 'atom', 'mathml', 'mml', 'wasm', 'json', 'txt',
+      'php', 'swf', 'jar', 'hta', 'blend', 'mov', 'tiff', 'zip', 'woff2', 'pn', 'pngx', 'xpng', 'jp',
+    ].flatMap((ext) => [
       `/uploads/a.${ext}`,
       `/images/uploads/a.${ext}`,
       `/uploads/a.${ext.toUpperCase()}`,
       `/images/uploads/nested/deep/a.${ext[0].toUpperCase()}${ext.slice(1)}`,
+      `/uploads/a.png.${ext}`,
+      `/uploads/a%2E${ext}`,
+      `/uploads/a.${pct(ext)}`,
     ]),
-    '/uploads/a.png.svg',
-    '/uploads/a.SvG',
+    // no extension, trailing dot, dotfiles, the folder itself
+    '/uploads/noext',
+    '/images/uploads/noext',
+    '/uploads/a.',
+    '/uploads/a.png.',
+    '/uploads/a.png/',
+    '/uploads/png',
+    '/uploads/apng',
     '/uploads/.svg',
+    '/uploads/',
+    '/images/uploads/',
+    '/uploads/a.png/b',
+    '/uploads/a.png%2Fb.svg',
+    '/uploads/a.png%00.svg',
+    '/uploads/a.svg%00.png%00',
+    '/uploads/a.png%20',
+    '/uploads/a.png;.svg',
     '/uploads/x-1733300000000.upload',
     '/UPLOADS/a.svg',
     '/Images/Uploads/a.Html',
-    // percent-encoded forms: Next matches rules on the raw path but serves by the decoded one
-    '/uploads/a%2Esvg',
-    '/uploads/a%2esvg',
-    '/uploads/a.%73vg',
-    '/uploads/a.%53VG',
-    '/uploads/a.s%76g',
-    '/uploads/a.sv%67',
-    '/uploads/a%2E%73%76%67',
-    '/uploads/a.%68tml',
-    '/uploads/a.htm%6C',
-    '/uploads/a.%6as',
+    '/uploads/a.SvG',
+    // percent-encoded prefix forms (Next matches on the raw path but serves by the decoded one)
     '/%75ploads/a.svg',
     '/u%70loads/a.svg',
     '/%75%70%6c%6f%61%64%73/a.svg',
     '/uploads%2Fa.svg',
-    '/uploads%2fa.svg',
+    '/uploads%2fa.shtml',
     '/%69mages/uploads/a.svg',
     '/images%2Fuploads%2Fa.svg',
     '/images/%75ploads/a%2Esvg',
     '/uploads/my%20logo.svg',
+    // double-encoded "safe" endings decode to something that is not a safe extension
+    '/uploads/a%252Epng',
+    '/uploads/a.%2570ng',
   ]
-  it.each(dangerous)('%s → sandboxed download', (url) => {
+  it.each(download)('%s → sandboxed download', (url) => {
     expect(headersFor(rules, url)).toEqual(DOWNLOAD)
   })
 
@@ -203,20 +224,35 @@ describe('upload header rules — which URLs get which headers', () => {
   })
 
   it('never sets a Content-Type or CSP for the safe types (served byte-for-byte as before)', () => {
-    for (const ext of ['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico', 'mp4', 'webm', 'pdf']) {
+    for (const ext of SAFE) {
       for (const prefix of ['/uploads', '/images/uploads']) {
         expect(Object.keys(headersFor(rules, `${prefix}/a.${ext}`))).toEqual(['X-Content-Type-Options'])
       }
     }
   })
 
-  it('covers the agreed dangerous extensions', () => {
-    expect([...DANGEROUS_EXTENSIONS].sort()).toEqual(
-      ['css', 'htm', 'html', 'js', 'mjs', 'svg', 'svgz', 'upload', 'xhtml', 'xml'].sort()
-    )
+  it('matches very long hostile paths in linear time', () => {
+    const matchers = rules.map(compile)
+    const MB = 1024 * 1024
+    const paths = [
+      '/uploads/' + 'a'.repeat(MB),
+      '/uploads/' + '.'.repeat(MB),
+      '/uploads/' + '.png'.repeat(MB / 4) + 'x',
+      '/uploads/' + '%2e'.repeat(MB / 3) + 'svg',
+      '/uploads/' + '.p'.repeat(MB / 2),
+      '/images/uploads/' + 'a.png/'.repeat(MB / 6),
+      '/' + 'uploads/'.repeat(MB / 8),
+      '/' + '%75'.repeat(MB / 3),
+    ]
+    for (const match of matchers) match('/uploads/warm.png')
+    for (const path of paths) {
+      const start = performance.now()
+      for (const match of matchers) match(path)
+      expect(performance.now() - start, path.slice(0, 24)).toBeLessThan(50)
+    }
   })
 
   it('sources stay well under Next\'s 4096-character built-regex limit', () => {
-    for (const rule of rules) expect(rule.source.length).toBeLessThan(2000)
+    for (const rule of rules) expect(rule.source.length).toBeLessThan(2500)
   })
 })

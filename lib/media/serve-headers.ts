@@ -12,24 +12,18 @@
  *
  * INVARIANTS:
  * 1. Every response carries `X-Content-Type-Options: nosniff`.
- * 2. Content-Type comes only from the fixed SAFE_TYPES map. Nothing is ever served as SVG,
- *    HTML, XML or script: any extension outside the map is a download
- *    (`application/octet-stream` + `Content-Disposition: attachment`).
+ * 2. ALLOW-LIST, never a block-list: only a file whose LAST extension is in SAFE_TYPES is
+ *    served as content. Everything else — SVG, HTML, XML and every other present or future
+ *    renderable type, unknown extensions, no extension — is a sandboxed download
+ *    (`application/octet-stream` + `Content-Disposition: attachment` + sandbox CSP), on both
+ *    serving paths.
  * 3. Images and videos served by the route handlers carry a sandboxing CSP, so a file
  *    navigated to directly gets an opaque origin and cannot run script even if a browser
  *    were to mis-handle it. (The static path adds only nosniff to safe types, so existing
  *    files are otherwise served exactly as before.)
- * 4. DANGEROUS_EXTENSIONS and DOWNLOAD_ONLY_HEADERS are defined once, here.
+ * 4. The safe list exists exactly once (SAFE_TYPES → SAFE_UPLOAD_EXTENSIONS). The route
+ *    handlers, the next.config rules and backup restore all derive from it.
  */
-
-/**
- * Extensions that a browser could treat as active content, plus `upload` (the holding name
- * of an in-flight upload). On the static path these are forced to a sandboxed download; the
- * route handlers go further and treat everything outside SAFE_TYPES that way.
- */
-export const DANGEROUS_EXTENSIONS = [
-  "svg", "svgz", "html", "htm", "xhtml", "xml", "js", "mjs", "css", "upload",
-] as const;
 
 /** Headers that turn a response into an inert, sandboxed download. */
 export const DOWNLOAD_ONLY_HEADERS: Readonly<Record<string, string>> = {
@@ -40,8 +34,15 @@ export const DOWNLOAD_ONLY_HEADERS: Readonly<Record<string, string>> = {
 
 export const NOSNIFF_HEADER = { key: "X-Content-Type-Options", value: "nosniff" } as const;
 
-type SafeKind = "image" | "video" | "pdf";
+type SafeKind = "image" | "video" | "pdf" | "binary";
 
+/**
+ * THE safe list. What may live in the upload folders and be served as content:
+ * - what the upload routes and template import store (webp, jpg, png, gif, mp4, webm, pdf),
+ * - legacy files already on disk (jpeg, ico), AVIF images,
+ * - `.glb` 3D models written by lib/volt-3d-upload.ts (loaded with fetch; an inert binary).
+ * Deliberately NOT here: `.blend` (3D source, only ever downloaded), SVG, and anything else.
+ */
 const SAFE_TYPES: ReadonlyMap<string, { type: string; kind: SafeKind }> = new Map([
   [".webp", { type: "image/webp", kind: "image" }],
   [".jpg", { type: "image/jpeg", kind: "image" }],
@@ -49,10 +50,15 @@ const SAFE_TYPES: ReadonlyMap<string, { type: string; kind: SafeKind }> = new Ma
   [".png", { type: "image/png", kind: "image" }],
   [".gif", { type: "image/gif", kind: "image" }],
   [".ico", { type: "image/x-icon", kind: "image" }],
+  [".avif", { type: "image/avif", kind: "image" }],
   [".mp4", { type: "video/mp4", kind: "video" }],
   [".webm", { type: "video/webm", kind: "video" }],
   [".pdf", { type: "application/pdf", kind: "pdf" }],
+  [".glb", { type: "model/gltf-binary", kind: "binary" }],
 ]);
+
+/** The safe extensions, lower-case, without the dot. Derived from SAFE_TYPES — never retyped. */
+export const SAFE_UPLOAD_EXTENSIONS: readonly string[] = Array.from(SAFE_TYPES.keys(), (ext) => ext.slice(1));
 
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
 
@@ -76,8 +82,8 @@ const VIDEO_CSP = "default-src 'none'; media-src 'self'; style-src 'unsafe-inlin
  *    is a download).
  *
  * FAILURE MODES:
- * - Unknown / missing extension, or a legacy `.svg` / `.html` file on disk → served as a
- *   sandboxed download with nosniff; never rendered inline.
+ * - Extension not in SAFE_TYPES (or none), e.g. a legacy `.svg` / `.html` file on disk →
+ *   served as a sandboxed download with nosniff; never rendered inline.
  * - File content does not match its extension → nosniff makes the browser honour the
  *   declared (inert) type; images/videos additionally sandboxed by CSP.
  * - PDFs get NO sandbox CSP on purpose: browsers refuse to render a sandboxed PDF, which
@@ -106,7 +112,8 @@ export function mediaServeHeaders(fileName: string, size: number): Record<string
 const hex = (code: number) => code.toString(16).padStart(2, "0");
 
 /**
- * Regex source matching `text` whether each character arrives literally or percent-encoded.
+ * Regex source matching `text` (letters, digits and "." only) whether each character arrives
+ * literally or percent-encoded.
  * Next matches header rules against the RAW request path but finds the static file by the
  * DECODED path, so `/uploads/a%2Esvg` and `/%75ploads/a.svg` must match too. Letters cover
  * both cases (the rule is compiled case-insensitively; `%73` is "s", `%53` is "S").
@@ -114,7 +121,8 @@ const hex = (code: number) => code.toString(16).padStart(2, "0");
 function encodedOrLiteral(text: string): string {
   return Array.from(text)
     .map((ch) => {
-      const literal = ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+      // `[.]`, not `\.`: Next's path-to-regexp drops a backslash inside a lookahead.
+      const literal = ch === "." ? "[.]" : ch;
       const codes = new Set([ch.toLowerCase().charCodeAt(0), ch.toUpperCase().charCodeAt(0)]);
       return `(?:${[literal, ...Array.from(codes, (c) => `%${hex(c)}`)].join("|")})`;
     })
@@ -133,12 +141,14 @@ export interface HeaderRule {
 /**
  * Header rules for uploads served by Next's static file handler, for next.config.ts.
  *
- * Rule 1 — everything under /uploads/ and /images/uploads/: nosniff, nothing else. Safe
- *          files (png, jpg, webp, gif, ico, mp4, webm, pdf, …) keep the type, caching and
- *          range behaviour the static handler already gives them.
- * Rule 2 — the same prefixes, last extension in DANGEROUS_EXTENSIONS (any letter case,
- *          literal or percent-encoded): DOWNLOAD_ONLY_HEADERS. The static sender keeps a
- *          Content-Type that is already set, so the file is delivered as an inert download.
+ * Rule 1 — everything under /uploads/ and /images/uploads/: nosniff, nothing else. Files with
+ *          a safe extension get ONLY this, so they keep the type, caching and range
+ *          behaviour the static handler already gives them.
+ * Rule 2 — the same prefixes, when the path does NOT end in "." + a safe extension (any
+ *          letter case, literal or percent-encoded): DOWNLOAD_ONLY_HEADERS. That covers
+ *          every other extension, no extension, a trailing dot and the folder itself. The
+ *          static sender keeps a Content-Type that is already set, so the file is delivered
+ *          as an inert download.
  *
  * ASSUMPTIONS:
  * 1. Next compiles `source` with path-to-regexp, case-insensitively (the default; it would
@@ -146,23 +156,25 @@ export interface HeaderRule {
  * 2. No basePath / i18n prefix is configured.
  * 3. Next applies every matching header rule before it looks the file up, for static files
  *    and route handlers alike.
+ * 4. Both patterns are linear-time: one anchored prefix, one `.*`, and a negative lookahead
+ *    containing a single `.*` followed by a fixed alternation and `$` — no nested quantifiers.
  *
  * FAILURE MODES:
- * - A dangerous file type not in DANGEROUS_EXTENSIONS (static path only) → served with its
- *   natural type plus nosniff. The route-handler path has no such gap (allow-list).
- * - Case-sensitive routing switched on later → upper-case extensions would be missed; the
- *   pattern test in __tests__ compiles the rules the way Next does and would not catch a
- *   config flag, so do not enable that flag without revisiting this.
+ * - A legitimate new file type is stored in these folders without being added to SAFE_TYPES
+ *   → it downloads instead of displaying (fails safe; add it to SAFE_TYPES deliberately).
+ * - Case-sensitive routing switched on later → an upper-case safe extension would download
+ *   instead of displaying (fails safe).
+ * - A percent-encoded form this pattern does not recognise as safe → download (fails safe).
  */
 export function staticUploadHeaderRules(): HeaderRule[] {
-  const dangerous = DANGEROUS_EXTENSIONS.map(encodedOrLiteral).join("|");
+  const safeEnding = `${encodedOrLiteral(".")}(?:${SAFE_UPLOAD_EXTENSIONS.map(encodedOrLiteral).join("|")})`;
   return [
     {
       source: `/:uploadPath(${UPLOADS_PREFIX}.*)`,
       headers: [{ ...NOSNIFF_HEADER }],
     },
     {
-      source: `/:uploadPath(${UPLOADS_PREFIX}.*${encodedOrLiteral(".")}(?:${dangerous}))`,
+      source: `/:uploadPath(${UPLOADS_PREFIX}(?!.*${safeEnding}$).*)`,
       headers: [
         { ...NOSNIFF_HEADER },
         ...Object.entries(DOWNLOAD_ONLY_HEADERS).map(([key, value]) => ({ key, value })),

@@ -69,9 +69,9 @@ const RULES: Record<string, (src: string) => void> = {
   },
 
   // Backup restore keeps original names by design, so it must go through the path check that
-  // confines writes to the uploads folder and refuses the dangerous extensions.
+  // confines writes to the uploads folder and restores only the safe extensions.
   'lib/backup.ts': (src) => {
-    expect(src).toMatch(/import\s*\{\s*DANGEROUS_EXTENSIONS\s*\}\s*from\s*["']@\/lib\/media\/serve-headers["']/)
+    expect(src).toMatch(/import\s*\{\s*SAFE_UPLOAD_EXTENSIONS\s*\}\s*from\s*["']@\/lib\/media\/serve-headers["']/)
     expect(src).toMatch(/const destPath = resolveUploadRestorePath\(uploadsDir, entry\.entryName\)\s*\n\s*if \(!destPath\) continue/)
     expect(src).toMatch(/restoreUploadEntries\(zip\.getEntries\(\), UPLOADS_DIR\)/)
     // the only write into the uploads folder is the checked one
@@ -88,6 +88,39 @@ const RULES: Record<string, (src: string) => void> = {
     for (const call of calls) expect(call).toMatch(/`\$\{asset\.id\}_v\$\{versionNum\}\.(glb|blend)`\)$/)
   },
 }
+
+describe('the list of safe upload extensions exists exactly once', () => {
+  const files = [
+    ...sourceFiles(join(ROOT, 'app')),
+    ...sourceFiles(join(ROOT, 'lib')),
+    join(ROOT, 'next.config.ts'),
+  ]
+
+  it('no file other than lib/media/serve-headers.ts spells out an extension allow/deny list for uploads', () => {
+    // a literal list that names both an image and a markup/script extension, or several of
+    // the safe ones together, next to the word "uploads" would be a second copy of the rule
+    const SECOND_LIST =
+      /\[[^\]]*["'`]\.?(?:svg|html?|shtml|xhtml)["'`][^\]]*\]|\((?:\?:)?(?:[a-z0-9?]+\|){3,}(?:webp|png|pdf|glb|svg|html)[^)]*\)/i
+    const offenders = files
+      .filter((f) => rel(f) !== 'lib/media/serve-headers.ts')
+      .filter((f) => {
+        const src = code(f)
+        return /SAFE_UPLOAD_EXTENSIONS|staticUploadHeaderRules|mediaServeHeaders|resolveUploadRestorePath/.test(src) &&
+          SECOND_LIST.test(src)
+      })
+      .map(rel)
+    expect(offenders).toEqual([])
+  })
+
+  it('the serving routes, next.config and backup restore all take the rule from lib/media/serve-headers.ts', () => {
+    const src = (name: string) => code(join(ROOT, ...name.split('/')))
+    expect(src('next.config.ts')).toMatch(/staticUploadHeaderRules\(\)/)
+    expect(src('app/uploads/[...path]/route.ts')).toMatch(/mediaServeHeaders\(/)
+    expect(src('app/images/uploads/[...path]/route.ts')).toMatch(/mediaServeHeaders\(/)
+    expect(src('lib/backup.ts')).toMatch(/SAFE_UPLOAD_EXTENSIONS/)
+    expect(code(join(ROOT, 'lib', 'media', 'serve-headers.ts'))).not.toMatch(/DANGEROUS_EXTENSIONS/)
+  })
+})
 
 describe('writes into the served upload folders never take an extension from client input', () => {
   const files = [...sourceFiles(join(ROOT, 'app')), ...sourceFiles(join(ROOT, 'lib'))]

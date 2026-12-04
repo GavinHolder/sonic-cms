@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { NextRequest } from 'next/server'
-import { mediaServeHeaders } from '@/lib/media/serve-headers'
+import { mediaServeHeaders, SAFE_UPLOAD_EXTENSIONS } from '@/lib/media/serve-headers'
 import { HTML, MP4, PDF, PNG_SIGNATURE, SVG } from '../../helpers/media-fixtures'
 
 // Both public serving routes (/uploads/* and /images/uploads/*) must type every response from
@@ -21,6 +21,12 @@ const FILES: Record<string, Uint8Array> = {
   'a.webp': PNG_SIGNATURE,
   'a.gif': PNG_SIGNATURE,
   'a.ico': PNG_SIGNATURE,
+  'a.avif': PNG_SIGNATURE,
+  'a.glb': PNG_SIGNATURE,
+  'a.shtml': HTML,
+  'a.xht': HTML,
+  'a.xsl': SVG,
+  'a.blend': PNG_SIGNATURE,
   'UPPER.PNG': PNG_SIGNATURE,
   'a.mp4': MP4,
   'a.webm': MP4,
@@ -83,6 +89,7 @@ describe.each(routes)('GET %s — response headers', (_name, get) => {
     ['a.webp', 'image/webp'],
     ['a.gif', 'image/gif'],
     ['a.ico', 'image/x-icon'],
+    ['a.avif', 'image/avif'],
     ['UPPER.PNG', 'image/png'],
   ])('serves %s inline as %s with nosniff and a sandboxing CSP', async (file, type) => {
     const res = await get([file])
@@ -121,12 +128,24 @@ describe.each(routes)('GET %s — response headers', (_name, get) => {
     expect(Buffer.from(await res.arrayBuffer()).equals(Buffer.from(PDF))).toBe(true)
   })
 
+  it('serves a 3D model (.glb) as an inert binary type with nosniff, for fetch-based loaders', async () => {
+    const res = await get(['a.glb'])
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Type')).toBe('model/gltf-binary')
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff')
+    expect(res.headers.get('Cache-Control')).toBe(CACHE)
+  })
+
   it.each([
     [['a.svg']],
     [['a.html']],
     [['a.htm']],
     [['a.xml']],
     [['a.js']],
+    [['a.shtml']],
+    [['a.xht']],
+    [['a.xsl']],
+    [['a.blend']],
     [['a.png.svg']],
     [['a.svg.upload']],
     [['noext']],
@@ -188,5 +207,20 @@ describe('mediaServeHeaders', () => {
   it('uses only the last extension', () => {
     expect(mediaServeHeaders('a.svg.png', 1)['Content-Type']).toBe('image/png')
     expect(mediaServeHeaders('a.png.svg', 1)['Content-Type']).toBe('application/octet-stream')
+  })
+})
+
+describe('one safe list for both serving paths', () => {
+  it('the route handlers serve exactly SAFE_UPLOAD_EXTENSIONS inline and download everything else', () => {
+    for (const ext of SAFE_UPLOAD_EXTENSIONS) {
+      const h = mediaServeHeaders(`a.${ext}`, 1)
+      expect(h['Content-Type'], ext).not.toBe('application/octet-stream')
+      expect(h['Content-Disposition'], ext).toBeUndefined()
+    }
+    for (const ext of ['svg', 'shtml', 'xht', 'xsl', 'xsd', 'rdf', 'rss', 'atom', 'mathml', 'html', 'js', 'tiff', 'blend', 'upload']) {
+      const h = mediaServeHeaders(`a.${ext}`, 1)
+      expect(h['Content-Type'], ext).toBe('application/octet-stream')
+      expect(h['Content-Disposition'], ext).toBe('attachment')
+    }
   })
 })

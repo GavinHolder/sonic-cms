@@ -25,7 +25,7 @@ import AdmZip from "adm-zip"
 import fs from "fs"
 import path from "path"
 import { Readable } from "stream"
-import { DANGEROUS_EXTENSIONS } from "@/lib/media/serve-headers"
+import { SAFE_UPLOAD_EXTENSIONS } from "@/lib/media/serve-headers"
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -368,7 +368,8 @@ interface UploadZipEntry {
  *
  * FAILURE MODES (all → null, entry skipped):
  * - Resolved destination is not strictly inside `uploadsDir` (path traversal).
- * - Extension is one that is never served as content (DANGEROUS_EXTENSIONS).
+ * - Extension is not one of the safe upload types (SAFE_UPLOAD_EXTENSIONS — an allow-list:
+ *   every file the upload routes and template import store has one of these).
  */
 export function resolveUploadRestorePath(uploadsDir: string, entryName: string): string | null {
   if (!entryName.startsWith("uploads/") || entryName.includes("\0")) return null
@@ -380,7 +381,7 @@ export function resolveUploadRestorePath(uploadsDir: string, entryName: string):
   const name = path.basename(resolved)
   const dot = name.lastIndexOf(".")
   const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : ""
-  if ((DANGEROUS_EXTENSIONS as readonly string[]).includes(ext)) return null
+  if (!SAFE_UPLOAD_EXTENSIONS.includes(ext)) return null
   return resolved
 }
 
@@ -398,7 +399,7 @@ function isSymlink(target: string): boolean {
  *
  * FAILURE MODES (entry skipped, restore continues):
  * - Directory entries and symlink entries.
- * - Anything resolveUploadRestorePath refuses (outside the folder, dangerous extension).
+ * - Anything resolveUploadRestorePath refuses (outside the folder, not a safe upload type).
  * - Destination, or a folder on the way to it, is a symlink leading out of `uploadsDir`.
  */
 export function restoreUploadEntries(entries: Iterable<UploadZipEntry>, uploadsDir: string): number {
