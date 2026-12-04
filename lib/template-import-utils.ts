@@ -1,7 +1,9 @@
 import sharp from "sharp";
 import { mkdir } from "fs/promises";
+import { randomUUID } from "crypto";
 import { join } from "path";
 import AdmZip from "adm-zip";
+import { SVG_RASTER_TIMEOUT_SECONDS } from "@/lib/media/sniff";
 import { NextResponse } from "next/server";
 
 const UPLOAD_DIR = join(process.cwd(), "public", "images", "uploads");
@@ -80,16 +82,23 @@ export function resolveSlotName(
   return dedupeSlotName(fileBase, seenSlots);
 }
 
-export async function uploadImageBuffer(buffer: Buffer, entryName: string): Promise<string> {
+export async function uploadImageBuffer(
+  buffer: Buffer,
+  entryName: string,
+  options: { timeoutSeconds?: number } = {}
+): Promise<string> {
   await mkdir(UPLOAD_DIR, { recursive: true });
   const rawFilename = (entryName.split("/").pop() ?? "upload").replace(/[^a-zA-Z0-9._-]/g, "_");
   const base = rawFilename.split(".").slice(0, -1).join(".") || "upload";
   const timestamp = Date.now();
-  const outName = `${base}-${timestamp}.webp`;
-  await sharp(buffer)
+  // The random part keeps two entries with the same base name (logo.svg + logo.png) that are
+  // processed in the same millisecond from overwriting each other.
+  const outName = `${base}-${timestamp}-${randomUUID().slice(0, 8)}.webp`;
+  let pipeline = sharp(buffer)
     .resize(1920, 1080, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 85 })
-    .toFile(join(UPLOAD_DIR, outName));
+    .webp({ quality: 85 });
+  if (options.timeoutSeconds) pipeline = pipeline.timeout({ seconds: options.timeoutSeconds });
+  await pipeline.toFile(join(UPLOAD_DIR, outName));
   return `/images/uploads/${outName}`;
 }
 
@@ -105,11 +114,13 @@ export async function uploadImageBuffer(buffer: Buffer, entryName: string): Prom
  *
  * FAILURE MODES:
  * - Not a decodable image → sharp throws → the caller records it in uploadErrors; nothing stored.
+ * - SVG takes longer than SVG_RASTER_TIMEOUT_SECONDS to draw → sharp aborts and throws → the
+ *   caller records it in uploadErrors like any other failed image.
  * - Template relied on SVG-only behaviour (inline <use href>, scaling a tiny icon up) → that
  *   reference gets a raster image at the SVG's own size instead.
  */
 export async function uploadSvgBuffer(buffer: Buffer, entryName: string): Promise<string> {
-  return uploadImageBuffer(buffer, entryName);
+  return uploadImageBuffer(buffer, entryName, { timeoutSeconds: SVG_RASTER_TIMEOUT_SECONDS });
 }
 
 export function replaceLocalRef(content: string, filename: string, replacement: string): string {

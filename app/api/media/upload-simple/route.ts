@@ -13,7 +13,15 @@ import { Readable } from "stream";
 import prisma from "@/lib/prisma";
 import { authenticate, requireRole } from "@/lib/api-middleware";
 import { auditLog } from "@/lib/audit-log";
-import { classifyUpload, extensionFor, looksLikeSvg, mediaClassOf, SNIFF_BYTES } from "@/lib/media/sniff";
+import {
+  classifyUpload,
+  extensionFor,
+  looksLikeSvg,
+  mediaClassOf,
+  SNIFF_BYTES,
+  SVG_RASTER_TIMEOUT_SECONDS,
+  SVG_TOO_COMPLEX_MESSAGE,
+} from "@/lib/media/sniff";
 
 /**
  * Simple Media Upload API
@@ -195,7 +203,8 @@ function parseMultipart(request: NextRequest): Promise<{
  * - Content is not a recognised media type (HTML, text, empty), or contradicts the declared
  *   class (declared video, sniffed image; SVG declared as video/PDF) → holding file removed, 400.
  * - QuickTime (.mov) → holding file removed, 400 with export-as-MP4 guidance.
- * - Image fails to decode → holding file removed, 400 (no orphan left on disk).
+ * - Image fails to decode → holding file and any partial output removed, 400.
+ * - SVG takes longer than SVG_RASTER_TIMEOUT_SECONDS to draw → aborted, 400 with guidance.
  * - Any other throw before the file gets its final name → holding file removed, 400.
  * - DB insert fails → non-fatal, the file URL is still returned (unchanged).
  */
@@ -237,13 +246,22 @@ export async function POST(request: NextRequest) {
       try {
         // Decode from memory (images are capped at MAX_IMAGE_BYTES) so no handle is left open
         // on the holding file and it can always be removed below.
-        const info = await sharp(await readFile(filePath))
+        let pipeline = sharp(await readFile(filePath))
           .resize(MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT, { fit: "inside", withoutEnlargement: true })
-          .webp({ quality: WEBP_QUALITY })
-          .toFile(webpPath);
+          .webp({ quality: WEBP_QUALITY });
+        // An SVG can describe unbounded drawing work; raster images are not limited here.
+        if (isSvgImage) pipeline = pipeline.timeout({ seconds: SVG_RASTER_TIMEOUT_SECONDS });
+        const info = await pipeline.toFile(webpPath);
 
         width  = info.width  ?? null;
         height = info.height ?? null;
+      } catch (err) {
+        // Nothing half-written may stay behind under a served name.
+        await unlink(webpPath).catch(() => {});
+        if (isSvgImage && err instanceof Error && /timeout/i.test(err.message)) {
+          throw new Error(SVG_TOO_COMPLEX_MESSAGE);
+        }
+        throw err;
       } finally {
         // Always remove the holding file, including when the image fails to decode.
         await unlink(filePath).catch(() => {});
