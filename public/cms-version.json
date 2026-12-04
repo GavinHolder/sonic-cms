@@ -1,13 +1,12 @@
 {
-  "version": "1.87.2",
+  "version": "1.88.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-04",
   "changelog": {
-    "features": [],
-    "bugfixes": [
-      "Status page: each incident lists its newest update first, with the first post last",
-      "Status page: the Outages, Maintenance and Resolved counts always show the totals for all services"
+    "features": [
+      "Network status: groundwork for photos on status posts and updates (storage and API only, nothing new to see yet). Photo uploads stay switched off until the admin address setting ADMIN_ALLOWED_ORIGINS is configured"
     ],
+    "bugfixes": [],
     "breaking": []
   }
 }

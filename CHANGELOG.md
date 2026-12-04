@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-04] v1.88.0 — Groundwork for photos on status posts
+
+### Added
+- The server can now store photos for network status posts and updates (JPG, PNG or WebP, up to 8 MB each, up to 4 per message). Photos are converted to WebP, their location data and other metadata are removed, and they are kept on the data volume, outside the public folder.
+- A photo is public only while it is on a message visitors can see. It stops being served the moment the message or its notice is removed.
+- Photos that are uploaded but never posted are cleaned up automatically after 24 hours.
+
+### Notes
+- Backend only. Nothing looks different on the status page or in the admin yet: the screens for adding and showing photos come in a later release.
+- Photo uploads stay switched off until `ADMIN_ALLOWED_ORIGINS` is set to the addresses the admin is used from. Without it, uploads are refused and everything else works as before.
+- Existing status posts, the public status page, the notice bar, Telegram and history are unchanged.
+- Adds one database table (`status_notice_media`). Back up `data/notice-media` together with the database.
+
+---
+
 ## [2026-12-04] v1.87.2 — Status page: newest update first, counts for all services
 
 ### Fixed
