@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { mkdir, unlink } from "fs/promises";
+import { mkdir, readFile, rename, unlink } from "fs/promises";
 import { createWriteStream, existsSync } from "fs";
 import { join } from "path";
 import sharp from "sharp";
@@ -13,6 +13,7 @@ import { Readable } from "stream";
 import prisma from "@/lib/prisma";
 import { authenticate, requireRole } from "@/lib/api-middleware";
 import { auditLog } from "@/lib/audit-log";
+import { sniffMediaType, extensionFor, mediaClassOf, SNIFF_BYTES } from "@/lib/media/sniff";
 
 /**
  * Simple Media Upload API
@@ -39,13 +40,30 @@ async function ensureUploadDir() {
   }
 }
 
-/** Parse a multipart request with busboy, streaming the first "file" field to disk. */
+/**
+ * Parse a multipart request with busboy, streaming the first "file" field to disk.
+ *
+ * ASSUMPTIONS:
+ * 1. The part's filename and Content-Type are client-controlled. The filename only
+ *    contributes a sanitised BASE name; it never contributes an extension.
+ * 2. The stream is written to a holding file ending in `.upload` (served only as a
+ *    download), and its first SNIFF_BYTES bytes are returned as `head` so the caller can
+ *    type the content before giving the file its final name.
+ *
+ * FAILURE MODES:
+ * - Declared type is not image / video / PDF → rejected before anything is written.
+ * - Over the size limit → holding file removed, rejected.
+ * - Process dies mid-upload → an inert `.upload` file is left behind (never a client-chosen
+ *   extension).
+ */
 function parseMultipart(request: NextRequest): Promise<{
-  filename: string;
+  base: string;
+  timestamp: number;
   originalName: string;
   mimeType: string;
   filePath: string;
   size: number;
+  head: Buffer;
 }> {
   return new Promise((resolve, reject) => {
     const contentType = request.headers.get("content-type") ?? "";
@@ -71,19 +89,22 @@ function parseMultipart(request: NextRequest): Promise<{
       }
 
       const timestamp  = Date.now();
-      const sanitized  = filename.replace(/[^a-zA-Z0-9.-]/g, "_");
-      const ext        = sanitized.split(".").pop() ?? "bin";
+      const sanitized  = (filename ?? "").replace(/[^a-zA-Z0-9.-]/g, "_");
       const base       = sanitized.split(".").slice(0, -1).join(".") || "upload";
-      const outName    = `${base}-${timestamp}.${ext}`;
-      const filePath   = join(UPLOAD_DIR, outName);
+      // Holding name only — the final extension is derived from the file's content in POST.
+      const filePath   = join(UPLOAD_DIR, `${base}-${timestamp}.upload`);
       const writer     = createWriteStream(filePath);
 
       let size = 0;
+      let head: Buffer = Buffer.alloc(0);
       const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
       let oversized = false;
 
       fileStream.on("data", (chunk: Buffer) => {
         size += chunk.length;
+        if (head.length < SNIFF_BYTES) {
+          head = Buffer.concat([head, chunk.subarray(0, SNIFF_BYTES - head.length)]);
+        }
         if (!oversized && size > maxBytes) {
           oversized = true;
           fileStream.destroy();
@@ -100,7 +121,7 @@ function parseMultipart(request: NextRequest): Promise<{
       fileStream.pipe(writer);
 
       writer.on("finish", () => {
-        if (!oversized) finish({ filename: outName, originalName: filename, mimeType, filePath, size });
+        if (!oversized) finish({ base, timestamp, originalName: filename, mimeType, filePath, size, head });
       });
 
       writer.on("error", (err: Error) => finish(err));
@@ -122,6 +143,18 @@ function parseMultipart(request: NextRequest): Promise<{
   });
 }
 
+/**
+ * ASSUMPTIONS:
+ * 1. The caller is an authenticated EDITOR — but is NOT trusted to describe the file.
+ * 2. The file's type is whatever sniffMediaType reads from its first bytes; the stored
+ *    extension and recorded mimeType come from that alone (images are re-encoded to WebP).
+ *
+ * FAILURE MODES:
+ * - Content is not a recognised media type (SVG, HTML, text, empty), or contradicts the
+ *   declared class (declared video, sniffed image) → holding file removed, 400.
+ * - Image fails to decode → holding file removed, 400 (no orphan left on disk).
+ * - DB insert fails → non-fatal, the file URL is still returned (unchanged).
+ */
 export async function POST(request: NextRequest) {
   try {
     const authUser = requireRole(request, "EDITOR");
@@ -129,12 +162,18 @@ export async function POST(request: NextRequest) {
 
     await ensureUploadDir();
 
-    const { filename, originalName, mimeType, filePath, size } = await parseMultipart(request);
+    const { base, timestamp, originalName, mimeType, filePath, size, head } = await parseMultipart(request);
 
-    const isImage = mimeType.startsWith("image/");
-    const isPdf   = mimeType === "application/pdf";
-    const timestamp = filename.match(/-(\d+)\./)?.[1] ?? Date.now().toString();
-    const base = filename.split("-" + timestamp)[0];
+    // Decide the real type from the bytes. The declared type and the filename are not trusted.
+    const sniffedType = sniffMediaType(head);
+    const kind = sniffedType ? mediaClassOf(sniffedType) : null;
+    if (!sniffedType || !kind || kind !== mediaClassOf(mimeType)) {
+      await unlink(filePath).catch(() => {});
+      throw new Error("File content is not a supported image, video, or PDF.");
+    }
+
+    const isImage = kind === "image";
+    const isPdf   = kind === "pdf";
 
     let finalFilename: string;
     let finalUrl: string;
@@ -146,23 +185,29 @@ export async function POST(request: NextRequest) {
       const webpFilename = `${base}-${timestamp}.webp`;
       const webpPath = join(UPLOAD_DIR, webpFilename);
 
-      const info = await sharp(filePath)
-        .resize(MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT, { fit: "inside", withoutEnlargement: true })
-        .webp({ quality: WEBP_QUALITY })
-        .toFile(webpPath);
+      try {
+        // Decode from memory (images are capped at MAX_IMAGE_BYTES) so no handle is left open
+        // on the holding file and it can always be removed below.
+        const info = await sharp(await readFile(filePath))
+          .resize(MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT, { fit: "inside", withoutEnlargement: true })
+          .webp({ quality: WEBP_QUALITY })
+          .toFile(webpPath);
 
-      width  = info.width  ?? null;
-      height = info.height ?? null;
-
-      await unlink(filePath).catch(() => {});
+        width  = info.width  ?? null;
+        height = info.height ?? null;
+      } finally {
+        // Always remove the holding file, including when the image fails to decode.
+        await unlink(filePath).catch(() => {});
+      }
 
       finalFilename = webpFilename;
       finalUrl      = `/images/uploads/${webpFilename}`;
       finalMimeType = "image/webp";
     } else {
-      finalFilename = filename;
-      finalUrl      = `/images/uploads/${filename}`;
-      finalMimeType = mimeType;
+      finalFilename = `${base}-${timestamp}.${extensionFor(sniffedType)}`;
+      await rename(filePath, join(UPLOAD_DIR, finalFilename));
+      finalUrl      = `/images/uploads/${finalFilename}`;
+      finalMimeType = sniffedType;
     }
 
     // Create a MediaAsset DB record when the request is authenticated so

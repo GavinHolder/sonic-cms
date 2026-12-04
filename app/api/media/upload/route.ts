@@ -16,6 +16,7 @@ import {
   errorResponse,
   handleApiError,
 } from "@/lib/api-middleware";
+import { sniffMediaType, extensionFor, mediaClassOf } from "@/lib/media/sniff";
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || "./public/uploads";
 const MAX_IMAGE_SIZE = parseInt(process.env.MAX_IMAGE_SIZE || "10485760");   // 10MB images
@@ -33,6 +34,22 @@ const ALLOWED_TYPES = [
   "video/webm",
 ];
 
+/**
+ * ASSUMPTIONS:
+ * 1. The caller is an authenticated EDITOR (requireRole) — but is still NOT trusted to
+ *    describe the file: `file.type` and `file.name` are client-controlled.
+ * 2. The file's real type is whatever sniffMediaType reads from its bytes; the stored
+ *    extension and recorded mimeType are derived from that alone.
+ * 3. The whole file fits in memory (bounded by MAX_IMAGE_SIZE / MAX_VIDEO_SIZE).
+ *
+ * FAILURE MODES:
+ * - Bytes are not a recognised media type (SVG, HTML, text, empty) → 400 INVALID_FILE_TYPE,
+ *   nothing written.
+ * - Bytes are a real type this route does not accept (PDF, AVIF, …) → 400, nothing written.
+ * - Bytes contradict the declared class (declared video, sniffed image) → 400, nothing written.
+ * - Valid image header but corrupt body → sharp throws → handleApiError (500), as before.
+ * - DB insert fails → file is still stored and its URL returned, as before.
+ */
 export async function POST(request: NextRequest) {
   try {
     // Require EDITOR role
@@ -73,6 +90,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Convert file to buffer
+    const buffer = Buffer.from(await file.arrayBuffer());
+
+    // Decide the real type from the bytes. The declared type and the filename are not trusted.
+    const sniffedType = sniffMediaType(buffer);
+    if (
+      !sniffedType ||
+      !ALLOWED_TYPES.includes(sniffedType) ||
+      mediaClassOf(sniffedType) !== mediaClassOf(file.type)
+    ) {
+      return errorResponse(
+        "INVALID_FILE_TYPE",
+        `File content is not a supported ${isVideo ? "video" : "image"}. Allowed types: ${ALLOWED_TYPES.join(", ")}`,
+        400,
+        "file"
+      );
+    }
+
     // Create upload directory if it doesn't exist
     if (!existsSync(UPLOAD_DIR)) {
       await mkdir(UPLOAD_DIR, { recursive: true });
@@ -81,19 +116,15 @@ export async function POST(request: NextRequest) {
     // Generate unique filename
     const timestamp = Date.now();
     const randomString = Math.random().toString(36).substring(2, 8);
-    const ext = path.extname(file.name);
-    const filename = `${timestamp}-${randomString}${ext}`;
+    const filename = `${timestamp}-${randomString}.${extensionFor(sniffedType)}`;
     const filePath = path.join(UPLOAD_DIR, filename);
-
-    // Convert file to buffer
-    const buffer = Buffer.from(await file.arrayBuffer());
 
     let width: number | null = null;
     let height: number | null = null;
     let thumbnailUrl: string | null = null;
 
     // Process images with Sharp
-    if (file.type.startsWith("image/")) {
+    if (mediaClassOf(sniffedType) === "image") {
       const image = sharp(buffer);
       const metadata = await image.metadata();
 
@@ -137,7 +168,7 @@ export async function POST(request: NextRequest) {
         data: {
           filename,
           originalName: file.name,
-          mimeType: file.type,
+          mimeType: sniffedType,
           fileSize: file.size,
           width,
           height,
@@ -162,7 +193,7 @@ export async function POST(request: NextRequest) {
           id: mediaAsset?.id ?? null,
           filename,
           originalName: file.name,
-          mimeType: file.type,
+          mimeType: sniffedType,
           fileSize: file.size,
           width,
           height,
