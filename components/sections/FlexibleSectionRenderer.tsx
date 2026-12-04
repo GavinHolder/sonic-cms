@@ -13,6 +13,7 @@ import { VOLT_SLOT_KEYS, slotPropKey } from "../../public/volt-slots-rules.js";
 import { resolvePackageTokens, type PackageLike } from "@/lib/packages/tokens";
 import { animate } from "animejs";
 import { createEntranceObserver, isEntranceVisible } from "@/lib/entrance-observer";
+import { sumPxLengths } from "@/lib/css-px";
 // Shared heading/paragraph/button style + free-canvas position formula — the single
 // source of truth also consumed by public/flexible-designer.html (see that file's
 // <script src="/flexible-render-rules.js"> and this module's own doc comment for why
@@ -62,6 +63,13 @@ interface FlexibleSectionRendererProps {
 
 /** Sanitize a URL for use inside CSS url() — only allows safe patterns */
 const safeUrl = (url: string) => /^(https?:\/\/|\/)[^"')]*$/.test(url) ? url : "";
+
+// The two <html> inline custom properties that move the navbar's bottom edge. The
+// MutationObservers watching <html style> compare this key so unrelated style writes are ignored.
+const htmlNavStyleKey = () => {
+  const s = document.documentElement.style;
+  return s.getPropertyValue("--navbar-height") + "|" + s.getPropertyValue("--site-notice-offset");
+};
 
 /** Convert hex color + opacity (0-100) to rgba string — used for block/sub-element transparent backgrounds */
 function applyBgOpacity(hex: string, opacity: number): string {
@@ -1040,7 +1048,15 @@ export default function FlexibleSectionRenderer({ section }: FlexibleSectionRend
     ro.observe(el);
     // The website notice bar showing/hiding changes --navbar-height on <html>, which moves
     // the header down/up (wrapper padding-top) without resizing it — re-measure on that too.
-    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(measure);
+    // Only when one of those two properties actually changed — <html>'s style mutates for
+    // unrelated reasons too, and measure() forces layout.
+    let lastKey = htmlNavStyleKey();
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
+      const key = htmlNavStyleKey();
+      if (key === lastKey) return;
+      lastKey = key;
+      measure();
+    });
     mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     measure();
     return () => { ro.disconnect(); mo?.disconnect(); };
@@ -2296,24 +2312,24 @@ function DesignerBlocksRenderer({
   useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    // --navbar-height is a calc() (navbar + website notice bar offset), which parseFloat
-    // cannot read off the custom property. A hidden probe sized with the variable lets the
-    // browser resolve it to px — the exact number every CSS `var(--navbar-height)` gets.
+    // --navbar-height is a calc() (navbar + website notice bar offset). Its computed value
+    // has var() substituted ("calc(100px + 63px)"), so the px terms are summed from the
+    // string — no probe element, no forced layout.
     const readNavH = () => {
-      if (typeof document === "undefined" || !document.body) return;
-      const probe = document.createElement("div");
-      probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:0;height:var(--navbar-height, 100px)";
-      document.body.appendChild(probe);
-      const v = probe.offsetHeight;
-      probe.remove();
-      // Same value → React bails out, so re-reading on every <html> style change is free.
-      if (isFinite(v) && v > 0) setNavH(v);
+      const v = sumPxLengths(getComputedStyle(document.documentElement).getPropertyValue("--navbar-height"));
+      if (v !== null) setNavH(v);
     };
     const ro = new ResizeObserver(() => { setStageW(el.clientWidth); setStageH(el.clientHeight); readNavH(); });
     ro.observe(el);
     // The notice bar appearing/disappearing (and the navbar style loading) only changes
     // <html>'s inline style — nothing resizes the stage — so re-read on that too.
-    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(readNavH);
+    let lastKey = htmlNavStyleKey();
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
+      const key = htmlNavStyleKey();
+      if (key === lastKey) return;
+      lastKey = key;
+      readNavH();
+    });
     mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     setStageW(el.clientWidth);
     setStageH(el.clientHeight);
