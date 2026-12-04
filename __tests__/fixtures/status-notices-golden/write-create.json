@@ -1,0 +1,1 @@
+201 {"success":true,"data":{"id":"<id>","category":"outage","kind":"partial","services":["Voice"],"area":"East side","places":{"fibre":[],"towers":[]},"entries":[{"id":"<id>","text":"Some calls are failing.","at":"2026-12-04T10:00:00.000Z"}],"status":"open","createdAt":"2026-12-04T10:00:00.000Z","resolvedAt":null,"scheduledStart":null,"scheduledEnd":null}}

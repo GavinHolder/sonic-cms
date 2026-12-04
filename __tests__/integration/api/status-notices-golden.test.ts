@@ -9,6 +9,9 @@
  *   3. GET /api/status-notices/history           (the admin history)
  *   4. the website notice bar (the slim status answer and buildBanner)
  *   5. the Telegram bot's messages
+ *   6. GET /api/status-notices/[id] reads (the admin timeline of one notice)
+ *   7. the answers to POST create, POST add update and PATCH edit (ids made by the server are
+ *      written as <id>, because they differ on every run)
  * plus the admin list, the legacy export and the last good copy on disk.
  *
  * To re-capture (only when an intended change to one of these outputs is agreed):
@@ -40,7 +43,10 @@ import { fakeDb, resetNoticeMemory } from '../../helpers/fake-status-db'
 import { GET as statusGET } from '@/app/api/public/network-status/route'
 import { GET as resolvedGET } from '@/app/api/public/network-status/resolved/route'
 import { GET as historyGET } from '@/app/api/status-notices/history/route'
-import { GET as listGET } from '@/app/api/status-notices/route'
+import { GET as listGET, POST as createPOST } from '@/app/api/status-notices/route'
+import { POST as entryPOST } from '@/app/api/status-notices/[id]/entries/route'
+import { PATCH as entryPATCH } from '@/app/api/status-notices/[id]/entries/[entryId]/route'
+import { readNoticeTimeline } from '@/lib/status-history-server'
 import { readStatusNotices } from '@/lib/status-notices-server'
 import { noticeState } from '@/lib/status-notices-state'
 import { legacyExport, type NoticeRow } from '@/lib/status-notices-rows'
@@ -200,6 +206,28 @@ describe('test_golden_payloads_unchanged_without_media — notices without photo
       await step({ kind: 'text', text: '/status' })
     }
     golden('telegram-replies.json', JSON.stringify(replies))
+  })
+
+  it('6. the admin timeline of one notice', async () => {
+    const timelines = [await readNoticeTimeline('g-open'), await readNoticeTimeline('g-resolved-old'), await readNoticeTimeline('g-deleted'), await readNoticeTimeline('nope')]
+    golden('admin-timeline.json', JSON.stringify(timelines))
+  })
+
+  it('7. the answers to a write: create, add an update, correct a message', async () => {
+    const write = (method: string, body: unknown) =>
+      new NextRequest('http://localhost/api/status-notices', {
+        method,
+        headers: { 'Content-Type': 'application/json', cookie: `access_token=${generateAccessToken({ userId: 'user-1', email: 'test@example.com', username: 'testuser', role: UserRole.EDITOR })}` },
+        body: JSON.stringify(body),
+      })
+    // Ids the server makes are random: written as <id>. Everything else, key order included, is compared as it is.
+    const answer = async (response: Response) => `${response.status} ${(await response.text()).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<id>')}`
+    const created = await createPOST(write('POST', { category: 'outage', kind: 'partial', services: ['Voice'], area: 'East side', text: 'Some calls are failing.', scheduledStart: null, scheduledEnd: null }))
+    golden('write-create.json', await answer(created))
+    const added = await entryPOST(write('POST', { text: 'The splice is half done.' }), { params: Promise.resolve({ id: 'g-open' }) })
+    golden('write-add-entry.json', await answer(added))
+    const edited = await entryPATCH(write('PATCH', { text: 'Engineers are on site now.' }), { params: Promise.resolve({ id: 'g-open', entryId: 'e1' }) })
+    golden('write-edit-entry.json', await answer(edited))
   })
 
   it('the legacy export and the last good copy on disk', async () => {
