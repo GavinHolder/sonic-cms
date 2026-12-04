@@ -85,11 +85,13 @@ describe('GET /api/public/network-status/resolved', () => {
     }
     config.value = { statusEnabled: true, statusPublicHistoryDays: 7 }
     expect(await ids()).toEqual([7, ['d2']])
-    config.value = { statusEnabled: true, statusPublicHistoryDays: 60 }
-    expect(await ids()).toEqual([60, ['d2', 'd10', 'd40']])
+    config.value = { statusEnabled: true, statusPublicHistoryDays: 14 }
+    expect(await ids()).toEqual([14, ['d2', 'd10']])
     // A settings file edited by hand cannot open the whole record to visitors, or break the page.
-    config.value = { statusEnabled: true, statusPublicHistoryDays: 999999 }
-    expect((await ids())[0]).toBe(365)
+    for (const tooMany of [31, 365, 999999]) {
+      config.value = { statusEnabled: true, statusPublicHistoryDays: tooMany }
+      expect(await ids()).toEqual([30, ['d2', 'd10']])
+    }
     for (const bad of [0, -3]) {
       config.value = { statusEnabled: true, statusPublicHistoryDays: bad }
       expect((await ids())[0]).toBe(1)

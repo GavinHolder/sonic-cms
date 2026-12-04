@@ -29,7 +29,7 @@ export type PublicResolvedRow =
   | { type: "incident"; id: string; service: string; startedAt: string; endedAt: string };
 
 export interface PublicResolvedPage extends PageInfo {
-  /** How many days back the list goes (the admin setting, 1 to 365). */
+  /** How many days back the list goes (the admin setting, 1 to 30). */
   windowDays: number;
   /** ISO time the page was worked out: the "now" every card on it is built with. */
   generatedAt: string;

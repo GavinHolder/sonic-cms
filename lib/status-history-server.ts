@@ -242,7 +242,7 @@ async function resolvedPage(page: number, service: string | null, now: Date, day
  */
 export async function readResolvedPage(input: { page: number; service: string | null; days?: number; now?: Date }): Promise<PublicResolvedPage> {
   const now = input.now ?? new Date();
-  // The admin setting, read again here so no caller can widen it past 365 days.
+  // The admin setting, read again here so no caller can widen it past 30 days.
   const days = publicHistoryDays(input.days ?? PUBLIC_RESOLVED_DAYS);
   const FAILED = Symbol("failed");
   const work = resolvedPage(input.page, input.service, now, days).catch((error: unknown) => {

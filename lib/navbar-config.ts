@@ -88,7 +88,7 @@ export interface NavbarConfig {
   statusExtraServices?: string[];
   /**
    * How many days visitors see a resolved notice for on the public status page
-   * (1 to 365, default 30; see publicHistoryDays in lib/status-notices.ts).
+   * (1 to 30, default 30; see publicHistoryDays in lib/status-notices.ts).
    * Only what visitors are sent: the admin Update history keeps everything.
    */
   statusPublicHistoryDays?: number;

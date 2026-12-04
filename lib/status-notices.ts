@@ -83,12 +83,12 @@ export const MAX_PLACE_ID = 64;
 /** Ended notices stay on the public page for this long. */
 export const PUBLIC_RESOLVED_DAYS = 30;
 export const MIN_PUBLIC_RESOLVED_DAYS = 1;
-export const MAX_PUBLIC_RESOLVED_DAYS = 365;
+export const MAX_PUBLIC_RESOLVED_DAYS = 30;
 
 /**
  * How many days visitors see an ended notice for (the admin setting
  * `statusPublicHistoryDays`), from whatever was saved or sent: a whole number
- * from 1 to 365. A number outside that is brought to the nearest end; anything
+ * from 1 to 30. A number outside that is brought to the nearest end; anything
  * that is not a number (missing, text, NaN) gives the default of 30.
  * Used on write AND on read, so a hand-edited settings file cannot widen it.
  * This only ever limits what visitors are sent: nothing is removed from the record.

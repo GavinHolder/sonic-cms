@@ -191,7 +191,7 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
               </div>
             )}
             <div id="statusPublicHistoryDaysHelp" className="form-text">
-              Older notices are hidden from the public status page only. They always stay in Update history.
+              From {MIN_PUBLIC_RESOLVED_DAYS} to {MAX_PUBLIC_RESOLVED_DAYS} days. Older notices are hidden from the public status page only. They always stay in Update history.
             </div>
           </div>
 

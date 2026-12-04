@@ -4,7 +4,7 @@
  *
  * Public, no auth. Staff notices that have ended and incidents the monitoring
  * feed reported, from the last N days only (the admin setting
- * `statusPublicHistoryDays`, 1 to 365, default 30; sent back as `windowDays`),
+ * `statusPublicHistoryDays`, 1 to 30, default 30; sent back as `windowDays`),
  * newest first, grouped by day, 10 a page. Older records stay in the database (and in the admin history); they are
  * simply not sent to visitors.
  *

@@ -19,21 +19,22 @@ describe('publicHistoryDays — the admin setting, on write and on read', () => 
     for (const value of [undefined, null, NaN, Infinity, -Infinity, '', 'abc', 'thirty', '12 days', {}, [], true]) expect(publicHistoryDays(value), String(value)).toBe(30)
   })
 
-  it('keeps a whole number from 1 to 365', () => {
+  it('keeps a whole number from 1 to 30', () => {
     expect(publicHistoryDays(1)).toBe(1)
+    expect(publicHistoryDays(14)).toBe(14)
     expect(publicHistoryDays(30)).toBe(30)
-    expect(publicHistoryDays(365)).toBe(365)
-    expect(publicHistoryDays('45')).toBe(45)
+    expect(publicHistoryDays('21')).toBe(21)
     expect(publicHistoryDays(' 7 ')).toBe(7)
   })
 
   it('brings a number outside the range to the nearest end and drops fractions', () => {
     expect(publicHistoryDays(0)).toBe(1)
     expect(publicHistoryDays(-5)).toBe(1)
-    expect(publicHistoryDays(366)).toBe(365)
-    expect(publicHistoryDays(1e9)).toBe(365)
+    expect(publicHistoryDays(31)).toBe(30)
+    expect(publicHistoryDays(365)).toBe(30)
+    expect(publicHistoryDays(1e9)).toBe(30)
     expect(publicHistoryDays('0')).toBe(1)
-    expect(publicHistoryDays('366')).toBe(365)
+    expect(publicHistoryDays('31')).toBe(30)
     expect(publicHistoryDays(7.9)).toBe(7)
   })
 
@@ -44,7 +45,7 @@ describe('publicHistoryDays — the admin setting, on write and on read', () => 
 })
 
 describe('toPublicNotices — the cut-off follows the setting', () => {
-  const notices = [ended('d1', DAY), ended('d7', 7 * DAY), ended('d7plus', 7 * DAY + 1), ended('d30', 30 * DAY), ended('d31', 31 * DAY), ended('d365', 365 * DAY), ended('d366', 366 * DAY)]
+  const notices = [ended('d1', DAY), ended('d7', 7 * DAY), ended('d7plus', 7 * DAY + 1), ended('d30', 30 * DAY), ended('d30plus', 30 * DAY + 1), ended('d365', 365 * DAY)]
   const ids = (days?: number) => toPublicNotices(notices, NOW, days).map((n) => n.id)
 
   it('is 30 days when no setting is passed (unchanged)', () => {
@@ -54,11 +55,12 @@ describe('toPublicNotices — the cut-off follows the setting', () => {
   it('includes a notice that ended exactly N days ago and leaves out one a moment older', () => {
     expect(ids(7)).toEqual(['d1', 'd7'])
     expect(ids(1)).toEqual(['d1'])
-    expect(ids(365)).toEqual(['d1', 'd7', 'd7plus', 'd30', 'd31', 'd365'])
+    expect(ids(30)).toEqual(['d1', 'd7', 'd7plus', 'd30'])
   })
 
-  it('can never be widened past 365 days or narrowed below 1', () => {
-    expect(ids(100000)).toEqual(ids(365))
+  it('can never be widened past 30 days or narrowed below 1', () => {
+    expect(ids(31)).toEqual(ids(30))
+    expect(ids(100000)).toEqual(ids(30))
     expect(ids(0)).toEqual(ids(1))
     expect(ids(NaN)).toEqual(ids(30))
   })
@@ -68,7 +70,7 @@ describe('the public resolved page on the wire', () => {
   it('an empty page carries the window, clamped', () => {
     expect(emptyResolvedPage(NOW)).toEqual({ page: 1, pages: 1, total: 0, perPage: 10, windowDays: 30, generatedAt: NOW, days: [] })
     expect(emptyResolvedPage(NOW, true, 7)).toMatchObject({ windowDays: 7, unavailable: true })
-    expect(emptyResolvedPage(NOW, false, 9999).windowDays).toBe(365)
+    expect(emptyResolvedPage(NOW, false, 9999).windowDays).toBe(30)
   })
 
   it('builds the address of a page', () => {
