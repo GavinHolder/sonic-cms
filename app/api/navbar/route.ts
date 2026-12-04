@@ -14,6 +14,8 @@ import { type NavbarConfig } from "@/lib/navbar-config";
 import { readNavbarConfig as readConfig, writeNavbarConfig as writeConfig } from "@/lib/navbar-config-server";
 import { isStatusButtonStyle, normaliseExtraServices, validateStatusFeedUrl } from "@/lib/network-status";
 import { publicHistoryDays } from "@/lib/status-notices";
+import { isBlipMinutes } from "@/lib/status-history";
+import { isSupportedTimezone } from "@/lib/telegram/time";
 import { SITE_NOTICE_SWITCH_KEYS, isSiteNoticeStyle } from "@/lib/site-notices";
 
 /**
@@ -85,6 +87,22 @@ export async function PATCH(request: NextRequest) {
       return errorResponse("VALIDATION_ERROR", "Choose a notice style: bar or popup.", 400, "noticeStyle");
     }
 
+    // Status history: the roll-up switch, its limit and the site timezone. A value
+    // that is sent must be a real one; nothing is guessed or rounded to the nearest.
+    // The editor posts the whole config back, so a value that is simply the stored
+    // one again is not a change: a wrong value already in the file (read as off /
+    // UTC everywhere) must not block every other save. It is never written again.
+    const sent = (key: "statusBlipRollup" | "statusBlipMinutes" | "statusTimezone") => body[key] !== undefined && body[key] !== current[key];
+    if (sent("statusBlipRollup") && typeof body.statusBlipRollup !== "boolean") {
+      return errorResponse("VALIDATION_ERROR", "Grouping short interruptions must be on or off.", 400, "statusBlipRollup");
+    }
+    if (sent("statusBlipMinutes") && !isBlipMinutes(body.statusBlipMinutes)) {
+      return errorResponse("VALIDATION_ERROR", "Choose 2, 5, 10 or 15 minutes.", 400, "statusBlipMinutes");
+    }
+    if (sent("statusTimezone") && !isSupportedTimezone(body.statusTimezone)) {
+      return errorResponse("VALIDATION_ERROR", "Choose a timezone from the list.", 400, "statusTimezone");
+    }
+
     const updated: NavbarConfig = {
       ...current,
       ...(body.logoSrc !== undefined && { logoSrc: String(body.logoSrc) }),
@@ -123,6 +141,9 @@ export async function PATCH(request: NextRequest) {
       ...(body.statusPublicHistoryDays !== undefined && {
         statusPublicHistoryDays: publicHistoryDays(body.statusPublicHistoryDays),
       }),
+      ...(typeof body.statusBlipRollup === "boolean" && { statusBlipRollup: body.statusBlipRollup }),
+      ...(isBlipMinutes(body.statusBlipMinutes) && { statusBlipMinutes: body.statusBlipMinutes }),
+      ...(isSupportedTimezone(body.statusTimezone) && { statusTimezone: body.statusTimezone }),
       ...Object.fromEntries(SITE_NOTICE_SWITCH_KEYS.filter((key) => body[key] !== undefined).map((key) => [key, body[key] === true])),
       ...(isSiteNoticeStyle(body.noticeStyle) && { noticeStyle: body.noticeStyle }),
       statusFeedUrl,

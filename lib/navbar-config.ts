@@ -18,6 +18,8 @@
  * - Corrupt JSON → return defaultNavbarConfig, log error
  */
 
+import type { BlipMinutes } from "@/lib/status-history";
+
 export interface NavbarCtaButton {
   /** Whether the CTA button is shown */
   show: boolean;
@@ -93,6 +95,20 @@ export interface NavbarConfig {
    */
   statusPublicHistoryDays?: number;
   /**
+   * Roll short automatic incidents into one row per service and day on the
+   * public Resolved list (default false: every incident is its own row).
+   * Staff updates are never rolled up. Rules in lib/status-history.ts.
+   */
+  statusBlipRollup?: boolean;
+  /** An automatic incident shorter than this many minutes is a short interruption: 2, 5, 10 or 15 (default 5). */
+  statusBlipMinutes?: BlipMinutes;
+  /**
+   * The site timezone (IANA name, default "UTC"): which calendar day a status
+   * update is listed under, and what a month covers in Update history.
+   * Read through historySettings, which gives UTC for a name that is not known.
+   */
+  statusTimezone?: string;
+  /**
    * Website notices: a site-wide notice on public pages (rules in lib/site-notices.ts).
    * Each kind has its own switch, all off by default. Only ever shown while
    * statusEnabled is also true.
@@ -128,6 +144,9 @@ export const defaultNavbarConfig: NavbarConfig = {
   statusFeedUrl: "",
   statusExtraServices: [],
   statusPublicHistoryDays: 30,
+  statusBlipRollup: false,
+  statusBlipMinutes: 5,
+  statusTimezone: "UTC",
   noticeShowOutages: false,
   noticeShowMaintenanceInProgress: false,
   noticeShowMaintenanceUpcoming: false,

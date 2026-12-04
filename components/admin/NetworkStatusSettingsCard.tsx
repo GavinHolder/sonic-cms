@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { NavbarConfig } from "@/lib/navbar-config";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
 import { NETWORK_STATUS_PAGE_PATH, normaliseExtraServices, validateStatusFeedUrl, type StatusButtonStyle } from "@/lib/network-status";
 import { MAX_PUBLIC_RESOLVED_DAYS, MIN_PUBLIC_RESOLVED_DAYS, publicHistoryDays } from "@/lib/status-notices";
+import { BLIP_MINUTES, HISTORY_DAY_ZONE, historySettings, isBlipMinutes } from "@/lib/status-history";
+import { useHydrated } from "@/components/network-status/LocalTime";
 
 interface NetworkStatusSettingsCardProps {
   config: NavbarConfig;
@@ -20,6 +22,15 @@ const STYLE_OPTIONS: Array<{ value: StatusButtonStyle; label: string; help: stri
   { value: "pill", label: "Coloured pill with words", help: "A pill reading “Network online”. Clearest, takes the most room." },
   { value: "icon", label: "Coloured round icon", help: "Compact round button. Words show on hover." },
 ];
+
+/** Every timezone this browser knows, UTC first. Empty when the browser cannot list them. */
+function browserTimezones(): string[] {
+  try {
+    return [HISTORY_DAY_ZONE, ...Intl.supportedValuesOf("timeZone").filter((zone) => zone !== HISTORY_DAY_ZONE)];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * "Network Status Indicator" card for Admin → Content → Navbar.
@@ -55,6 +66,15 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
     /^[0-9]{1,3}$/.test(historyDaysText.trim()) &&
     Number(historyDaysText) >= MIN_PUBLIC_RESOLVED_DAYS &&
     Number(historyDaysText) <= MAX_PUBLIC_RESOLVED_DAYS;
+
+  // Roll-up and site timezone, read exactly as the server reads them (a missing or wrong saved value shows as off / UTC).
+  const { rule: blipRule, timezone } = historySettings(config);
+  // The full list is only built in the browser, after the first draw, so the server and the browser draw the same thing first.
+  const hydrated = useHydrated();
+  const timezones = useMemo(() => {
+    const listed = hydrated ? browserTimezones() : [];
+    return [...new Set([HISTORY_DAY_ZONE, timezone, ...listed])];
+  }, [hydrated, timezone]);
 
   const canEditFeed = role === "SUPER_ADMIN";
   const enabled = config.statusEnabled ?? false;
@@ -192,6 +212,70 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
             )}
             <div id="statusPublicHistoryDaysHelp" className="form-text">
               From {MIN_PUBLIC_RESOLVED_DAYS} to {MAX_PUBLIC_RESOLVED_DAYS} days. Older notices are hidden from the public status page only. They always stay in Update history.
+            </div>
+          </div>
+
+          <fieldset className="mb-3">
+            <legend className="form-label small fw-semibold mb-1" style={{ fontSize: "0.875rem" }}>Short interruptions on the Resolved tab</legend>
+            <div className="form-check form-switch">
+              <input
+                className="form-check-input"
+                type="checkbox"
+                role="switch"
+                id="statusBlipRollup"
+                checked={blipRule.enabled}
+                aria-describedby="statusBlipRollupHelp"
+                onChange={(e) => setField("statusBlipRollup", e.target.checked)}
+              />
+              <label className="form-check-label" htmlFor="statusBlipRollup">
+                Group short interruptions into one line per service and day
+              </label>
+            </div>
+            <label className="form-label small fw-semibold mt-2" htmlFor="statusBlipMinutes">
+              An interruption is short when it lasted less than
+            </label>
+            <select
+              className="form-select"
+              id="statusBlipMinutes"
+              style={{ maxWidth: "12rem" }}
+              value={blipRule.minutes}
+              disabled={!blipRule.enabled}
+              aria-describedby="statusBlipRollupHelp"
+              onChange={(e) => {
+                const minutes = Number(e.target.value);
+                if (isBlipMinutes(minutes)) setField("statusBlipMinutes", minutes);
+              }}
+            >
+              {BLIP_MINUTES.map((minutes) => (
+                <option key={minutes} value={minutes}>{minutes} minutes</option>
+              ))}
+            </select>
+            <div id="statusBlipRollupHelp" className="form-text">
+              Off by default: every incident then has its own card, as it always has. When on, incidents detected
+              automatically that were shorter than the limit become one line per service and day, and visitors can open
+              it to see each time. Updates written by staff are never grouped. Switch grouping on to choose the limit.
+            </div>
+          </fieldset>
+
+          <div className="mb-3">
+            <label className="form-label small fw-semibold" htmlFor="statusTimezone">Site timezone</label>
+            <select
+              className="form-select"
+              id="statusTimezone"
+              style={{ maxWidth: "22rem" }}
+              value={timezone}
+              aria-describedby="statusTimezoneHelp"
+              onChange={(e) => setField("statusTimezone", e.target.value)}
+            >
+              {timezones.map((zone) => (
+                <option key={zone} value={zone}>{zone}</option>
+              ))}
+            </select>
+            <div id="statusTimezoneHelp" className="form-text">
+              Decides which day a status update is listed under, what counts as &ldquo;Today&rdquo; and
+              &ldquo;Yesterday&rdquo;, and what a month covers in Update history. The default is UTC, which is how days
+              have been counted until now: nothing changes until you choose your own timezone. The times shown on each
+              update are not changed by this.
             </div>
           </div>
 
