@@ -67,9 +67,9 @@ export async function noticeChangeResponse(
   successStatus = 200,
 ): Promise<NextResponse> {
   if (!result.ok) {
-    return result.code === "NOT_FOUND"
-      ? errorResponse("NOT_FOUND", result.message, 404)
-      : errorResponse("VALIDATION_ERROR", result.message, 400, result.field);
+    if (result.code === "NOT_FOUND") return errorResponse("NOT_FOUND", result.message, 404);
+    // Photos that may not go on this message: its own code, so the form can say which part was refused.
+    return errorResponse(result.code === "MEDIA_NOT_ALLOWED" ? "MEDIA_NOT_ALLOWED" : "VALIDATION_ERROR", result.message, 400, result.field);
   }
   await auditLog(request, user, {
     action,

@@ -23,6 +23,11 @@
  *    pg_advisory_xact_lock(NOTICE_STORE_LOCK): changes happen one at a time.
  * 4. A soft-deleted notice does not exist for readers or writers (NOT_FOUND).
  * 5. Display order is `ord` descending (newest first), never a timestamp.
+ * 6. Photos named by a change are checked and claimed inside the same transaction,
+ *    after the lock (lib/status-notices-media.ts); a refused photo refuses the
+ *    whole change. No file is touched inside the transaction.
+ * 7. A correction is recorded in `revisions` only when the text or the photos
+ *    really changed; a photos-only correction never records an empty text.
  *
  * READS (readStatusNotices) never throw:
  * - Before the import marker has been seen (the import has not answered yet, or
@@ -61,7 +66,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { MAX_NOTICES, NoticeStoreError, capNotices, type Notice, type NoticeChange } from "@/lib/status-notices";
 import { runNoticeOp, type NoticeActor, type NoticeOp } from "@/lib/status-notices-ops";
-import { entryRowData, noticeFromRowStrict, noticeRowData, noticeSearchText, noticesFromRows } from "@/lib/status-notices-rows";
+import { NOTICE_INCLUDE, entryRowData, noticeFromRowStrict, noticeRowData, noticeSearchText, noticesFromRows } from "@/lib/status-notices-rows";
+import { attachMedia, replaceEntryMedia, resolveClaimableMedia, storedMediaIds, type StoredNoticeWithMedia } from "@/lib/status-notices-media";
+import { patchLiveMedia } from "@/lib/status-notices-media-live";
+import { sameMediaIds } from "@/lib/status-notices-media-model";
 import { ensureLegacyImport } from "@/lib/status-notices-import";
 import { readLegacyFileLenient } from "@/lib/status-notices-legacy";
 import { readLastGoodFile, saveLastGood } from "@/lib/status-notices-lastgood";
@@ -87,8 +95,8 @@ async function queryNotices(): Promise<Notice[]> {
   // One snapshot for both queries, so a notice closed in between is in exactly one of them.
   const [open, resolved] = await prisma.$transaction(
     [
-      prisma.statusNotice.findMany({ where: { ...LIVE, status: { not: "resolved" } }, include: { entries: true }, orderBy: { ord: "desc" } }),
-      prisma.statusNotice.findMany({ where: { ...LIVE, status: "resolved" }, include: { entries: true }, orderBy: { ord: "desc" }, take: MAX_NOTICES }),
+      prisma.statusNotice.findMany({ where: { ...LIVE, status: { not: "resolved" } }, include: NOTICE_INCLUDE, orderBy: { ord: "desc" } }),
+      prisma.statusNotice.findMany({ where: { ...LIVE, status: "resolved" }, include: NOTICE_INCLUDE, orderBy: { ord: "desc" }, take: MAX_NOTICES }),
     ],
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
@@ -160,7 +168,7 @@ export async function readStatusNotices(): Promise<Notice[]> {
 // ── Writes ──────────────────────────────────────────────────────────────────
 
 type Tx = Prisma.TransactionClient;
-type StoredNotice = Prisma.StatusNoticeGetPayload<{ include: { entries: true } }>;
+type StoredNotice = StoredNoticeWithMedia;
 
 const LIMIT: NoticeChange = { ok: false, code: "LIMIT", message: "Too many open updates. Resolve some first." };
 
@@ -173,13 +181,16 @@ function opNoticeId(op: NoticeOp): string | null {
  * `before` is the stored row it was worked out from (null only for create).
  *
  * ASSUMPTIONS: called inside the write transaction, after the lock; `after` came
- * from runNoticeOp on exactly `before`. FAILURE MODES: any database error is
- * thrown to the caller, which rolls the transaction back.
+ * from runNoticeOp on exactly `before`; any `mediaIds` on the op passed
+ * resolveClaimableMedia in this transaction. FAILURE MODES: any database error,
+ * and a photo that could not be claimed, is thrown to the caller, which rolls the
+ * transaction back.
  */
 async function persistNoticeOp(tx: Tx, op: NoticeOp, before: StoredNotice | null, after: Notice, actor: NoticeActor, now: Date): Promise<void> {
   if (op.kind === "create") {
     await tx.statusNotice.create({ data: noticeRowData(after, actor) });
     await tx.statusNoticeEntry.create({ data: entryRowData(after.id, after.entries[0], 0, actor) });
+    await attachMedia(tx, after.id, after.entries[0].id, op.mediaIds ?? [], actor, now);
     return;
   }
   if (before === null) throw new NoticeStoreError();
@@ -191,18 +202,31 @@ async function persistNoticeOp(tx: Tx, op: NoticeOp, before: StoredNotice | null
   switch (op.kind) {
     case "add_entry":
       await tx.statusNoticeEntry.create({ data: entryRowData(before.id, newest, nextSeq, actor) });
+      await attachMedia(tx, before.id, newest.id, op.mediaIds ?? [], actor, now);
       return;
     case "edit_entry": {
       const stored = before.entries.find((entry) => entry.id === op.entryId && entry.supersededAt === null);
       const edited = after.entries.find((entry) => entry.id === op.entryId);
       if (!stored || !edited) throw new NoticeStoreError();
-      if (stored.text === edited.text) return;
+      // Text and photos are saved independently: either may change without the other.
+      const priorMediaIds = storedMediaIds(stored);
+      const textChanged = stored.text !== edited.text;
+      const mediaChanged = op.mediaIds !== undefined && !sameMediaIds(priorMediaIds, op.mediaIds);
+      if (!textChanged && !mediaChanged) return;
       const prior = Array.isArray(stored.revisions) ? stored.revisions : [];
-      const revision = { text: stored.text, at: now.toISOString(), authorRef: actor?.ref ?? null, authorName: actor?.name ?? null };
+      // `text` only when the text changed, `priorMediaIds` only when the photos did.
+      const revision = {
+        ...(textChanged ? { text: stored.text } : {}),
+        at: now.toISOString(),
+        authorRef: actor?.ref ?? null,
+        authorName: actor?.name ?? null,
+        ...(mediaChanged ? { priorMediaIds } : {}),
+      };
       await tx.statusNoticeEntry.update({
         where: { noticeId_id: { noticeId: before.id, id: op.entryId } },
-        data: { text: edited.text, revisions: [...prior, revision] as Prisma.InputJsonValue },
+        data: { ...(textChanged ? { text: edited.text } : {}), revisions: [...prior, revision] as Prisma.InputJsonValue },
       });
+      if (mediaChanged) await replaceEntryMedia(tx, before.id, op.entryId, op.mediaIds ?? [], priorMediaIds, actor, now);
       return;
     }
     case "close":
@@ -251,6 +275,8 @@ function rememberChange(op: NoticeOp, notice: Notice): void {
     state.lastGood = apply(state.lastGood) ?? state.lastGood;
     void saveLastGood(state.lastGood);
   }
+  // Which photos visitors may be served follows the committed notice at once (a removed notice: none).
+  patchLiveMedia(notice, op.kind === "delete");
 }
 
 /**
@@ -273,11 +299,14 @@ export async function applyNoticeOp(op: NoticeOp, actor: NoticeActor): Promise<N
       // Taken once the lock is held: a change that waited for another writer is timed after it, not before.
       const now = new Date();
       const id = opNoticeId(op);
-      const before = id === null ? null : await tx.statusNotice.findFirst({ where: { id, ...LIVE }, include: { entries: true } });
+      const before = id === null ? null : await tx.statusNotice.findFirst({ where: { id, ...LIVE }, include: NOTICE_INCLUDE });
       if (op.kind === "create" && (await tx.statusNotice.count({ where: { ...LIVE, status: { not: "resolved" } } })) >= MAX_NOTICES) {
         return LIMIT;
       }
-      const change = runNoticeOp(before ? [noticeFromRowStrict(before)] : [], op, { now: now.toISOString(), newId: () => randomUUID() });
+      // Photos are checked here, under the lock, and claimed in persistNoticeOp: a refusal writes nothing.
+      const claim = await resolveClaimableMedia(tx, op, before, actor, now);
+      if (!claim.ok) return claim.change;
+      const change = runNoticeOp(before ? [noticeFromRowStrict(before)] : [], op, { now: now.toISOString(), newId: () => randomUUID() }, claim.media);
       if (change.ok) {
         await persistNoticeOp(tx, op, before, change.notice, actor, now);
         // The messages changed, so what the history search looks through changes with them (create sets its own).

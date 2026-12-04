@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
 import { addStatusNoticeEntry } from "@/lib/status-notices-actions";
-import { entryTextSchema } from "@/lib/status-notices-schemas";
+import { entryWriteSchema } from "@/lib/status-notices-schemas";
 import { noticeActorOf, noticeChangeResponse, noticeErrorResponse, readValidBody } from "@/lib/status-notices-http";
 
 export const dynamic = "force-dynamic";
@@ -16,10 +16,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (user instanceof NextResponse) return user;
 
     const { id } = await params;
-    const body = await readValidBody(request, entryTextSchema);
+    // `mediaIds` (optional): photos uploaded beforehand through POST /api/media/upload/notice.
+    const body = await readValidBody(request, entryWriteSchema);
     if (!body.ok) return body.response;
 
-    const result = await addStatusNoticeEntry(id, body.data.text, noticeActorOf(user));
+    const result = await addStatusNoticeEntry(id, body.data.text, noticeActorOf(user), body.data.mediaIds);
     return noticeChangeResponse(request, user, "add_entry", result, 201);
   } catch (error) {
     return noticeErrorResponse(error);

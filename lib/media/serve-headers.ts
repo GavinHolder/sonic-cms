@@ -107,6 +107,38 @@ export function mediaServeHeaders(fileName: string, size: number): Record<string
   return headers;
 }
 
+/**
+ * `img-src 'self'` on top of IMAGE_CSP: a status-notice photo opened directly is shown by the
+ * browser's own image page, which loads the same URL as an image.
+ */
+const NOTICE_PHOTO_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox";
+
+/**
+ * The response headers for one status-notice photo (lib/status-notices-media-serve.ts is the
+ * only caller). The content is always the WebP this server made, so the type is fixed here.
+ *
+ * ASSUMPTIONS: `fileName` was built by the server from a validated id and a fixed variant
+ * name (it is put in a quoted header value); `size` is the file's byte length, or null for an
+ * answer without a body (304).
+ *
+ * - Visitors: `private, max-age=300` and never `immutable`: a removed photo must stop being
+ *   shown within minutes, and no shared cache may keep it.
+ * - Staff preview (`admin`): `private, no-store`.
+ * - `Cross-Origin-Resource-Policy: same-origin`: no other site can embed the photo.
+ */
+export function noticePhotoHeaders(fileName: string, size: number | null, options: { admin: boolean; etag: string }): Record<string, string> {
+  return {
+    "Content-Type": "image/webp",
+    ...(size === null ? {} : { "Content-Length": String(size) }),
+    "Cache-Control": options.admin ? "private, no-store" : "private, max-age=300",
+    [NOSNIFF_HEADER.key]: NOSNIFF_HEADER.value,
+    "Content-Disposition": `inline; filename="${fileName}"`,
+    "Content-Security-Policy": NOTICE_PHOTO_CSP,
+    "Cross-Origin-Resource-Policy": "same-origin",
+    ETag: options.etag,
+  };
+}
+
 // ───────────────────────── static path (next.config.ts headers()) ─────────────────────────
 
 const hex = (code: number) => code.toString(16).padStart(2, "0");

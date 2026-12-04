@@ -52,6 +52,7 @@ beforeAll(async () => {
     db = new PrismaClient({ datasources: { db: { url } } })
     await db.statusNotice.count()
     await db.statusNoticeEntry.count()
+    await db.statusNoticeMedia.count() // the store reads photos with every notice: without the table it cannot run
     ready = true
   } catch (e) {
     console.warn('[status-notices-realdb] SKIPPED: local DB unavailable or the status_notices tables are missing:', (e as Error).message.split('\n').pop())

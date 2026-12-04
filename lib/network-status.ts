@@ -38,6 +38,7 @@ import {
   type PublicNotice,
   type ThreadLabel,
 } from "@/lib/status-notices";
+import { publicMediaField, type PublicNoticeMedia } from "@/lib/status-notices-media-model";
 import { isSiteNoticeStyle, sanitiseBanner, type BannerItem, type SiteNoticeStyle } from "@/lib/site-notices";
 
 export const NETWORK_STATES = ["operational", "degraded", "major", "maintenance", "unknown"] as const;
@@ -549,6 +550,8 @@ export interface StatusCardEntry {
   at: string | null;
   /** Ready-made time label (feed incidents, shown as sent) or null. */
   timeLabel: string | null;
+  /** Photos on a staff-written message. The key is absent when there are none. */
+  media?: PublicNoticeMedia[];
 }
 
 export interface StatusCard {
@@ -590,11 +593,13 @@ export interface StatusCardUpdate {
   at: string;
   /** The word on the badge: "UPDATE", or "RESOLVED" for the closing message. */
   label: ThreadLabel;
+  /** Photos on this message. The key is absent when there are none. */
+  media?: PublicNoticeMedia[];
 }
 
 export interface StatusCardThread {
   /** The message the incident was opened with. */
-  opening: { text: string; at: string };
+  opening: { text: string; at: string; media?: PublicNoticeMedia[] };
   /** Every later message, oldest first. The closing message, when there is one, is last. */
   updates: StatusCardUpdate[];
   /** How many of the newest updates show before "Show N earlier updates" is pressed. */
@@ -668,8 +673,8 @@ function cardThread(notice: PublicNotice, ended: boolean): StatusCardThread | nu
   const thread = noticeThread(notice);
   if (thread === null) return null;
   return {
-    opening: { text: thread.opening.text, at: thread.opening.at },
-    updates: thread.items.map((item) => ({ text: item.entry.text, at: item.entry.at, label: item.label })),
+    opening: { text: thread.opening.text, at: thread.opening.at, ...publicMediaField(thread.opening.media) },
+    updates: thread.items.map((item) => ({ text: item.entry.text, at: item.entry.at, label: item.label, ...publicMediaField(item.entry.media) })),
     collapsedCount: ended ? THREAD_UPDATES_SHOWN_ENDED : THREAD_UPDATES_SHOWN_OPEN,
   };
 }
@@ -806,7 +811,7 @@ export function buildStatusView(status: NetworkStatus, now: string | number = st
           notice.category === "maintenance" && (notice.scheduledStart !== null || notice.scheduledEnd !== null)
             ? { start: notice.scheduledStart, end: notice.scheduledEnd }
             : null,
-        entries: [...notice.entries].reverse().map((e) => ({ text: e.text, at: e.at, timeLabel: null })),
+        entries: [...notice.entries].reverse().map((e) => ({ text: e.text, at: e.at, timeLabel: null, ...publicMediaField(e.media) })),
         thread: cardThread(notice, place.tab === "resolved"),
       },
     });

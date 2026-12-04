@@ -27,6 +27,7 @@ import {
   type NoticePlace,
   type NoticePlaces,
 } from "@/lib/status-notices";
+import { MAX_MEDIA_PER_ENTRY, MEDIA_TOO_MANY_MESSAGE, isNoticeMediaId } from "@/lib/status-notices-media-model";
 import type { CoverageAreaOptions } from "@/lib/coverage-areas";
 
 // Raw input is bounded before cleaning so an enormous body is refused cheaply;
@@ -132,6 +133,22 @@ export function resolveNoticePlaces(
   return { ok: true, places: { fibre, towers } };
 }
 
+/**
+ * Ids of photos uploaded beforehand (POST /api/media/upload/notice): at most
+ * MAX_MEDIA_PER_ENTRY, each a server-made UUID, no repeats. Only the shape is
+ * checked here; whether each one may be used is decided by the store, under its
+ * lock (lib/status-notices-media.ts). Always optional, so a client that knows
+ * nothing about photos keeps working.
+ */
+const mediaIdsField = z
+  .array(z.string().refine(isNoticeMediaId, "That photo is not recognised."), { error: "The photos could not be read." })
+  .max(MAX_MEDIA_PER_ENTRY, MEDIA_TOO_MANY_MESSAGE)
+  .refine((ids) => new Set(ids).size === ids.length, "A photo was added twice.")
+  .optional();
+
+/** A new notice as the routes receive it: the notice itself plus the photos for its first message. */
+export type CreateNoticeRequest = CreateNoticeInput & { mediaIds?: string[] };
+
 const createNoticeFields = z.object({
   category: z.enum(NOTICE_CATEGORIES, { error: "Choose a category." }),
   kind: z.union([z.enum(NOTICE_KINDS, { error: "Choose a type." }), z.null()]).optional(),
@@ -146,6 +163,7 @@ const createNoticeFields = z.object({
   text: messageField("Enter a message."),
   scheduledStart: scheduleField,
   scheduledEnd: scheduleField,
+  mediaIds: mediaIdsField,
 });
 
 
@@ -160,7 +178,7 @@ const createNoticeFields = z.object({
  *   not be read) and stored as snapshots; see resolveNoticePlaces.
  */
 export function createNoticeSchema(known: readonly string[] | null, areas: CoverageAreaOptions | null = null) {
-  return createNoticeFields.transform((input, ctx): CreateNoticeInput => {
+  return createNoticeFields.transform((input, ctx): CreateNoticeRequest => {
     if (!kindFits(input.category, input.kind)) {
       ctx.addIssue({
         code: "custom",
@@ -197,11 +215,20 @@ export function createNoticeSchema(known: readonly string[] | null, areas: Cover
       text: input.text,
       scheduledStart,
       scheduledEnd,
+      // Only present when photos were sent, so a notice without photos is the object it always was.
+      ...(input.mediaIds && input.mediaIds.length > 0 ? { mediaIds: input.mediaIds } : {}),
     };
   });
 }
 
 export const entryTextSchema = z.object({ text: messageField("Enter a message.") });
+
+/**
+ * Body of "add an update" and "correct a message": the text, and optionally the
+ * photos. On a correction, leaving `mediaIds` out keeps the photos as they are;
+ * sending a list (even an empty one) replaces them.
+ */
+export const entryWriteSchema = z.object({ text: messageField("Enter a message."), mediaIds: mediaIdsField });
 
 export type NoticePatch =
   | { action: "close"; message: string }

@@ -25,7 +25,9 @@
  * 9. `places` holds at most MAX_NOTICE_PLACES fibre areas and as many towers, each a
  *    {id, name} snapshot taken from the coverage map by the server when the notice
  *    was posted. A notice stored before places existed reads as two empty lists.
+ * 10. Photos on a message (lib/status-notices-media-model.ts): no `media` key without photos, last key when present, never on a closing message.
  */
+import { entryMediaReadsClean, publicMediaField, readEntryMedia, withEntryMedia, type NoticeMedia, type PublicNoticeMedia } from "@/lib/status-notices-media-model";
 
 export const NOTICE_CATEGORIES = ["outage", "maintenance", "info"] as const;
 export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
@@ -114,6 +116,7 @@ export interface NoticeEntry {
   at: string;
   /** Set on the closing message. A notice has at most one; closing again replaces it. Never sent to visitors. */
   closing?: true;
+  media?: NoticeMedia[]; // photos: left out (not empty) when there are none, always the last key
 }
 
 /** A fibre area or tower as it was named on the coverage map when the notice was posted. */
@@ -152,7 +155,7 @@ export interface Notice extends NoticeCore {
   entries: NoticeEntry[];
 }
 
-export interface PublicNoticeEntry { text: string; at: string }
+export interface PublicNoticeEntry { text: string; at: string; media?: PublicNoticeMedia[] }
 
 export interface PublicNotice extends NoticeCore {
   /** Oldest first. */
@@ -504,7 +507,7 @@ export interface CreateNoticeInput {
 
 export type NoticeChange =
   | { ok: true; notices: Notice[]; notice: Notice }
-  | { ok: false; code: "NOT_FOUND" | "LIMIT" | "INVALID"; message: string; field?: string };
+  | { ok: false; code: "NOT_FOUND" | "LIMIT" | "INVALID" | "MEDIA_NOT_ALLOWED"; message: string; field?: string };
 
 function replaceNotice(notices: Notice[], next: Notice): Notice[] {
   return notices.map((n) => (n.id === next.id ? next : n));
@@ -539,7 +542,7 @@ export function capNotices(notices: Notice[]): Notice[] | null {
 }
 
 /** Add a notice at the top. Over MAX_NOTICES, the oldest resolved ones make room; open ones never do. */
-export function createNotice(notices: Notice[], input: CreateNoticeInput, now: string, newId: () => string): NoticeChange {
+export function createNotice(notices: Notice[], input: CreateNoticeInput, now: string, newId: () => string, media?: NoticeMedia[]): NoticeChange {
   const notice: Notice = {
     id: newId(),
     category: input.category,
@@ -547,7 +550,7 @@ export function createNotice(notices: Notice[], input: CreateNoticeInput, now: s
     services: [...input.services],
     area: input.area,
     places: copyPlaces(input.places),
-    entries: [{ id: newId(), text: input.text, at: now }],
+    entries: [withEntryMedia({ id: newId(), text: input.text, at: now }, media)],
     status: "open",
     createdAt: now,
     resolvedAt: null,
@@ -559,7 +562,7 @@ export function createNotice(notices: Notice[], input: CreateNoticeInput, now: s
   return { ok: true, notice, notices: capped };
 }
 
-export function addNoticeEntry(notices: Notice[], noticeId: string, text: string, now: string, newId: () => string): NoticeChange {
+export function addNoticeEntry(notices: Notice[], noticeId: string, text: string, now: string, newId: () => string, media?: NoticeMedia[]): NoticeChange {
   const found = notices.find((n) => n.id === noticeId);
   if (!found) return NOT_FOUND;
   if (found.status === "resolved") {
@@ -573,14 +576,14 @@ export function addNoticeEntry(notices: Notice[], noticeId: string, text: string
       message: `An update can have at most ${MAX_ENTRIES_PER_NOTICE} entries. Close it and post a new one.`,
     };
   }
-  const notice: Notice = { ...found, entries: [...found.entries, { id: newId(), text, at: now }] };
+  const notice: Notice = { ...found, entries: [...found.entries, withEntryMedia({ id: newId(), text, at: now }, media)] };
   return { ok: true, notice, notices: replaceNotice(notices, notice) };
 }
 
-export function editNoticeEntry(notices: Notice[], noticeId: string, entryId: string, text: string): NoticeChange {
+export function editNoticeEntry(notices: Notice[], noticeId: string, entryId: string, text: string, media?: NoticeMedia[]): NoticeChange {
   const found = notices.find((n) => n.id === noticeId);
   if (!found || !found.entries.some((e) => e.id === entryId)) return NOT_FOUND;
-  const notice: Notice = { ...found, entries: found.entries.map((e) => (e.id === entryId ? { ...e, text } : e)) };
+  const notice: Notice = { ...found, entries: found.entries.map((e) => (e.id === entryId ? withEntryMedia({ ...e, text }, media) : e)) };
   return { ok: true, notice, notices: replaceNotice(notices, notice) };
 }
 
@@ -701,7 +704,7 @@ function readEntries(raw: unknown): { entries: NoticeEntry[]; complete: boolean 
     const id = typeof item.id === "string" && item.id !== "" ? cleanLine(item.id).slice(0, 64) : `e${index}`;
     const closing: boolean = item.closing === true && !closingSeen;
     closingSeen = closingSeen || closing;
-    entries.push({ id, text, at: item.at, ...(closing ? { closing: true as const } : {}) });
+    entries.push(withEntryMedia({ id, text, at: item.at, ...(closing ? { closing: true as const } : {}) }, closing ? [] : readEntryMedia(item.media)));
   }
   return { entries, complete: entries.length === raw.length };
 }
@@ -710,7 +713,7 @@ function readNotice(item: unknown): { notice: Notice; complete: boolean } | null
   const core = readNoticeCore(item);
   if (!core) return null;
   const { entries, complete } = readEntries((item as Record<string, unknown>).entries);
-  return entries.length === 0 ? null : { notice: { ...core, entries }, complete };
+  return entries.length === 0 ? null : { notice: { ...core, entries }, complete: complete && entryMediaReadsClean((item as Record<string, unknown>).entries) };
 }
 
 // Bounds the work on a hostile or damaged list; far above anything the store can hold.
@@ -760,7 +763,7 @@ function toPublic(notice: Notice): PublicNotice {
     resolvedAt: notice.resolvedAt,
     scheduledStart: notice.scheduledStart,
     scheduledEnd: notice.scheduledEnd,
-    entries: notice.entries.map((e) => ({ text: e.text, at: e.at })),
+    entries: notice.entries.map((e) => ({ text: e.text, at: e.at, ...publicMediaField(e.media) })),
   };
 }
 

@@ -15,7 +15,7 @@
  */
 
 import type { CreateNoticeInput, NoticeChange } from "@/lib/status-notices";
-import { bodyHasPlaceIds, createNoticeSchema, type NoticePatch } from "@/lib/status-notices-schemas";
+import { bodyHasPlaceIds, createNoticeSchema, type CreateNoticeRequest, type NoticePatch } from "@/lib/status-notices-schemas";
 import { applyNoticeOp, type NoticeActor } from "@/lib/status-notices-server";
 import { getKnownStatusServices } from "@/lib/network-status-fetch";
 import { listCoverageAreaOptions } from "@/lib/coverage-areas";
@@ -44,19 +44,30 @@ export async function currentCreateNoticeSchema() {
   };
 }
 
-/** Post a new notice. `input` has passed currentCreateNoticeSchema(). The time and ids are the server's. */
-export function createStatusNotice(input: CreateNoticeInput, actor: NoticeActor): Promise<NoticeChange> {
-  return applyNoticeOp({ kind: "create", input }, actor);
+/** `{ mediaIds }` only when photos were named, so an op without photos is the object it always was. */
+const withMediaIds = (mediaIds: string[] | undefined): { mediaIds?: string[] } => (mediaIds === undefined ? {} : { mediaIds });
+
+/**
+ * Post a new notice. `request` has passed currentCreateNoticeSchema(). The time and ids are the server's.
+ * Photos named in `request.mediaIds` go on the first message (checked and claimed by the store).
+ */
+export function createStatusNotice(request: CreateNoticeRequest, actor: NoticeActor): Promise<NoticeChange> {
+  const { mediaIds, ...rest } = request;
+  const input: CreateNoticeInput = rest;
+  return applyNoticeOp({ kind: "create", input, ...withMediaIds(mediaIds && mediaIds.length > 0 ? mediaIds : undefined) }, actor);
 }
 
-/** Add a follow-up entry. `text` has passed entryTextSchema. Timestamped by the server when it is saved. */
-export function addStatusNoticeEntry(noticeId: string, text: string, actor: NoticeActor): Promise<NoticeChange> {
-  return applyNoticeOp({ kind: "add_entry", noticeId, text }, actor);
+/** Add a follow-up entry. `text` (and `mediaIds`) have passed entryWriteSchema. Timestamped by the server when it is saved. */
+export function addStatusNoticeEntry(noticeId: string, text: string, actor: NoticeActor, mediaIds?: string[]): Promise<NoticeChange> {
+  return applyNoticeOp({ kind: "add_entry", noticeId, text, ...withMediaIds(mediaIds && mediaIds.length > 0 ? mediaIds : undefined) }, actor);
 }
 
-/** Correct the text of one entry. `text` has passed entryTextSchema. The prior text is kept as a record. */
-export function editStatusNoticeEntry(noticeId: string, entryId: string, text: string, actor: NoticeActor): Promise<NoticeChange> {
-  return applyNoticeOp({ kind: "edit_entry", noticeId, entryId, text }, actor);
+/**
+ * Correct one entry. `text` (and `mediaIds`) have passed entryWriteSchema. The prior text is kept as a record.
+ * `mediaIds` left out keeps the entry's photos; a list (even an empty one) replaces them.
+ */
+export function editStatusNoticeEntry(noticeId: string, entryId: string, text: string, actor: NoticeActor, mediaIds?: string[]): Promise<NoticeChange> {
+  return applyNoticeOp({ kind: "edit_entry", noticeId, entryId, text, ...withMediaIds(mediaIds) }, actor);
 }
 
 /** Close, reopen, or change the times of one notice. `patch` has passed noticePatchSchema. */

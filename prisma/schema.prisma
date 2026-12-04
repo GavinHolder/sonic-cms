@@ -1139,10 +1139,51 @@ model StatusNoticeEntry {
   authorRef    String?
   authorName   String?
   notice       StatusNotice @relation(fields: [noticeId], references: [id], onDelete: Restrict)
+  media        StatusNoticeMedia[]
 
   @@id([noticeId, id])
   @@unique([noticeId, seq])
   @@map("status_notice_entries")
+}
+
+/// A photo uploaded for a network status message (lib/status-notices-media.ts).
+/// Lifecycle: pending (noticeId NULL) -> attached -> detached. Rows are never deleted;
+/// a pending row never attached is expired after 24 hours and its files removed.
+/// The files are <id>-full.webp and <id>-thumb.webp under data/notice-media/.
+model StatusNoticeMedia {
+  /// Server UUID; also the file name stem.
+  id             String    @id
+  /// "image" (the only kind so far).
+  kind           String    @default("image")
+  /// "processing" until both files are in place, then "ready".
+  state          String    @default("processing")
+  /// Total bytes on disk (full + thumbnail).
+  bytes          Int
+  width          Int
+  height         Int
+  /// Of the stored full file; for audit only.
+  sha256         String
+  /// As the uploader's device named it: shown to staff only, never used as a path.
+  originalName   String    @default("")
+  uploadedByRef  String?
+  uploadedByName String?
+  createdAt      DateTime  @default(now())
+  noticeId       String?
+  entryId        String?
+  /// 0..3 within its entry while attached; NULL when pending or detached.
+  position       Int?
+  attachedAt     DateTime?
+  attachedByRef  String?
+  detachedAt     DateTime?
+  detachedByRef  String?
+  expiredAt      DateTime?
+  entry          StatusNoticeEntry? @relation(fields: [noticeId, entryId], references: [noticeId, id], onDelete: Restrict)
+
+  @@unique([noticeId, entryId, position])
+  @@index([noticeId, entryId])
+  @@index([uploadedByRef, createdAt])
+  @@index([createdAt])
+  @@map("status_notice_media")
 }
 
 /// A legacy-file notice that differed from its stored row at import time.

@@ -62,7 +62,7 @@ import {
   type NoticeKind,
   type PublicNotice,
 } from "@/lib/status-notices";
-import { noticeSearchText, noticesFromRows } from "@/lib/status-notices-rows";
+import { NOTICE_INCLUDE, noticeSearchText, noticesFromRows } from "@/lib/status-notices-rows";
 import { noticeState, settleWithin } from "@/lib/status-notices-state";
 import {
   HISTORY_DAY_ZONE,
@@ -234,7 +234,7 @@ async function resolvedPage(page: number, service: string | null, now: Date, day
   // Only the notices on this page are read in full, and read fresh: one removed or
   // reopened since the refs were kept is dropped here.
   const ids = paged.days.flatMap((day) => day.rows.flatMap((row) => (row.type === "notice" ? [row.id] : [])));
-  const stored = ids.length === 0 ? [] : await prisma.statusNotice.findMany({ where: { id: { in: ids }, deletedAt: null }, include: { entries: true } });
+  const stored = ids.length === 0 ? [] : await prisma.statusNotice.findMany({ where: { id: { in: ids }, deletedAt: null }, include: NOTICE_INCLUDE });
   const visible = new Map(
     toPublicNotices(noticesFromRows(stored), nowIso, days)
       .filter((notice) => noticeEndedAt(notice, nowIso) !== null)
@@ -428,7 +428,7 @@ export async function listNoticeHistory(query: HistoryQuery, now: Date = new Dat
     const info = pageInfo(total, query.page, Math.min(MAX_HISTORY_PAGE_SIZE, query.pageSize));
     const rows = total === 0 ? [] : await prisma.statusNotice.findMany({
       where,
-      include: { entries: true },
+      include: NOTICE_INCLUDE,
       // `ord` settles notices posted in the same millisecond, so paging is stable.
       orderBy: [{ createdAt: "desc" }, { ord: "desc" }],
       skip: (info.page - 1) * info.perPage,
@@ -459,7 +459,7 @@ export interface NoticeTimeline {
 export async function readNoticeTimeline(id: string): Promise<NoticeTimeline | null> {
   let row: StoredNotice | null;
   try {
-    row = await prisma.statusNotice.findFirst({ where: { id }, include: { entries: true } });
+    row = await prisma.statusNotice.findFirst({ where: { id }, include: NOTICE_INCLUDE });
   } catch (error) {
     logFailure("An update's timeline could not be read", error);
     throw new HistoryUnavailableError();

@@ -11,6 +11,10 @@
  *    are records, not part of the notice anyone sees.
  * 2. `ord`, the author columns and the delete columns never leave this module.
  * 3. Times are written with Date#toISOString(), the form the file store wrote.
+ * 4. Photos: only {id, kind, width, height} of an attached photo is mapped, in
+ *    `position` order, and only when the entry has at least one. An entry
+ *    without photos maps to exactly what it mapped to before photos existed
+ *    (rowToRawNoticeBase), and the legacy export never carries photos at all.
  */
 
 import {
@@ -25,6 +29,15 @@ import {
 } from "@/lib/status-notices";
 import type { NoticeActor } from "@/lib/status-notices-ops";
 
+/** The columns of a status_notice_media row that the notice model is built from. */
+export interface MediaRow {
+  id: string;
+  kind: string;
+  width: number;
+  height: number;
+  position: number | null;
+}
+
 export interface EntryRow {
   id: string;
   seq: number;
@@ -32,7 +45,17 @@ export interface EntryRow {
   at: Date;
   closing: boolean;
   supersededAt: Date | null;
+  /** Present only when the row was read with NOTICE_INCLUDE. */
+  media?: MediaRow[];
 }
+
+/**
+ * THE include for reading a notice with its messages and their photos: attached
+ * photos only (never a detached or expired one), in the order staff put them.
+ */
+export const NOTICE_INCLUDE = {
+  entries: { include: { media: { where: { detachedAt: null, expiredAt: null }, orderBy: { position: "asc" } } } },
+} as const;
 
 export interface NoticeRow {
   id: string;
@@ -51,8 +74,10 @@ export interface NoticeRow {
 
 const iso = (value: Date | null): string | null => (value === null ? null : value.toISOString());
 
-/** One row in the shape (and key order) the file store wrote. */
-export function rowToRawNotice(row: NoticeRow): Record<string, unknown> {
+const shownEntries = (row: NoticeRow): EntryRow[] => row.entries.filter((e) => e.supersededAt === null).sort((a, b) => a.seq - b.seq);
+
+/** One row in the shape (and key order) the file store wrote. Never carries photos: this is what the legacy export writes. */
+export function rowToRawNoticeBase(row: NoticeRow): Record<string, unknown> {
   return {
     id: row.id,
     category: row.category,
@@ -65,11 +90,28 @@ export function rowToRawNotice(row: NoticeRow): Record<string, unknown> {
     resolvedAt: iso(row.resolvedAt),
     scheduledStart: iso(row.scheduledStart),
     scheduledEnd: iso(row.scheduledEnd),
-    entries: row.entries
-      .filter((e) => e.supersededAt === null)
-      .sort((a, b) => a.seq - b.seq)
-      .map((e) => ({ id: e.id, text: e.text, at: e.at.toISOString(), ...(e.closing ? { closing: true } : {}) })),
+    entries: shownEntries(row).map((e) => ({ id: e.id, text: e.text, at: e.at.toISOString(), ...(e.closing ? { closing: true } : {}) })),
   };
+}
+
+/** The photos of one entry row as the model lists them, in position order. A closing message has none. */
+function entryRowMedia(entry: EntryRow): Array<Record<string, unknown>> {
+  if (entry.closing || !entry.media) return [];
+  return [...entry.media]
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .map((m) => ({ id: m.id, kind: m.kind, width: m.width, height: m.height }));
+}
+
+/** rowToRawNoticeBase plus, on each entry that has photos, `media` as its last key. */
+export function rowToRawNotice(row: NoticeRow): Record<string, unknown> {
+  const base = rowToRawNoticeBase(row);
+  const rows = shownEntries(row);
+  if (!rows.some((entry) => entryRowMedia(entry).length > 0)) return base;
+  const entries = (base.entries as Array<Record<string, unknown>>).map((entry, index) => {
+    const media = entryRowMedia(rows[index]);
+    return media.length === 0 ? entry : { ...entry, media };
+  });
+  return { ...base, entries };
 }
 
 /** Rows (newest first) → the notices to show, through the lenient reader: a row that does not read is left out. */
@@ -86,7 +128,7 @@ export function noticeFromRowStrict(row: NoticeRow): Notice {
 
 /** The legacy file's contents for these rows (newest first). Same output as scripts/status-notices-export.sql. */
 export function legacyExport(rows: NoticeRow[]): Array<Record<string, unknown>> {
-  return rows.map(rowToRawNotice);
+  return rows.map(rowToRawNoticeBase);
 }
 
 const date = (value: string | null): Date | null => (value === null ? null : new Date(value));
