@@ -13,7 +13,16 @@
  * 3. Times are written with Date#toISOString(), the form the file store wrote.
  */
 
-import { NoticeStoreError, parseStoredNotices, parseStoredNoticesStrict, type Notice, type NoticeEntry } from "@/lib/status-notices";
+import {
+  NOTICE_CATEGORY_LABELS,
+  NoticeStoreError,
+  noticePlaceNames,
+  noticeTypeLabel,
+  parseStoredNotices,
+  parseStoredNoticesStrict,
+  type Notice,
+  type NoticeEntry,
+} from "@/lib/status-notices";
 import type { NoticeActor } from "@/lib/status-notices-ops";
 
 export interface EntryRow {
@@ -82,6 +91,26 @@ export function legacyExport(rows: NoticeRow[]): Array<Record<string, unknown>> 
 
 const date = (value: string | null): Date | null => (value === null ? null : new Date(value));
 
+/**
+ * What the history search looks through for one notice: its area, place names,
+ * services, type words and every message it shows, lower-cased, on one line.
+ * THE one place this text is worked out (new rows, every later write, and the
+ * backfill of older rows all call it). Never empty for a readable notice; a
+ * single space stands in when there is nothing, so "" always means "not worked
+ * out yet".
+ */
+export function noticeSearchText(notice: Notice): string {
+  const words = [
+    notice.area,
+    ...noticePlaceNames(notice),
+    ...notice.services,
+    NOTICE_CATEGORY_LABELS[notice.category],
+    noticeTypeLabel(notice),
+    ...notice.entries.map((entry) => entry.text),
+  ];
+  return words.join(" ").replace(/\s+/g, " ").trim().toLowerCase() || " ";
+}
+
 /** Column values for a notice row. `ord` is left to the database. */
 export function noticeRowData(notice: Notice, actor: NoticeActor) {
   return {
@@ -98,6 +127,7 @@ export function noticeRowData(notice: Notice, actor: NoticeActor) {
     scheduledEnd: date(notice.scheduledEnd),
     authorRef: actor?.ref ?? null,
     authorName: actor?.name ?? null,
+    searchText: noticeSearchText(notice),
   };
 }
 

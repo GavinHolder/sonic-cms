@@ -1112,9 +1112,16 @@ model StatusNotice {
   authorName     String?
   deletedAt      DateTime?
   deletedBy      String?
+  /// Lower-cased area, place names, services, type and message texts, for the history search.
+  /// "" = not worked out yet (filled on the next write or by the lazy backfill).
+  searchText     String    @default("")
   entries        StatusNoticeEntry[]
 
   @@index([status, deletedAt])
+  @@index([createdAt])
+  @@index([category, createdAt])
+  @@index([resolvedAt])
+  @@index([services], type: Gin)
   @@map("status_notices")
 }
 

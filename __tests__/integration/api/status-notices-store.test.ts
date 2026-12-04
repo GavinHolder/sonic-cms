@@ -286,3 +286,33 @@ describe('status notices routes on the real store', () => {
     expect(again.status).toBe(404)
   })
 })
+
+describe('status notices store — the history search text follows every message', () => {
+  const searchText = (id: string) => fakeDb.state.notices.find((n) => n.id === id)?.searchText
+
+  it('is stored with a new notice and rewritten when a message is added, corrected or the notice is closed', async () => {
+    const notice = await create({ area: 'Harbour Road', text: 'Cable damaged.' })
+    expect(searchText(notice.id)).toBe('harbour road harbour road fibre outage full outage cable damaged.')
+
+    await applyNoticeOp({ kind: 'add_entry', noticeId: notice.id, text: 'Splicing now.' }, SAM)
+    expect(searchText(notice.id)).toContain('cable damaged. splicing now.')
+
+    const entryId = fakeDb.entriesOf(notice.id)[1].id as string
+    await applyNoticeOp({ kind: 'edit_entry', noticeId: notice.id, entryId, text: 'Splicing started.' }, SAM)
+    expect(searchText(notice.id)).toContain('splicing started.')
+    expect(searchText(notice.id)).not.toContain('splicing now.')
+
+    await applyNoticeOp({ kind: 'close', noticeId: notice.id, message: 'All restored.' }, SAM)
+    expect(searchText(notice.id)).toContain('all restored.')
+  })
+
+  it('is left alone by a change that touches no message, and by a refused change', async () => {
+    const notice = await create()
+    const before = searchText(notice.id)
+    await applyNoticeOp({ kind: 'delete', noticeId: notice.id }, SAM)
+    expect(searchText(notice.id)).toBe(before)
+    const refused = await applyNoticeOp({ kind: 'add_entry', noticeId: notice.id, text: 'Too late.' }, SAM)
+    expect(refused.ok).toBe(false)
+    expect(searchText(notice.id)).toBe(before)
+  })
+})

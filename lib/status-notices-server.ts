@@ -61,7 +61,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { MAX_NOTICES, NoticeStoreError, capNotices, type Notice, type NoticeChange } from "@/lib/status-notices";
 import { runNoticeOp, type NoticeActor, type NoticeOp } from "@/lib/status-notices-ops";
-import { entryRowData, noticeFromRowStrict, noticeRowData, noticesFromRows } from "@/lib/status-notices-rows";
+import { entryRowData, noticeFromRowStrict, noticeRowData, noticeSearchText, noticesFromRows } from "@/lib/status-notices-rows";
 import { ensureLegacyImport } from "@/lib/status-notices-import";
 import { readLegacyFileLenient } from "@/lib/status-notices-legacy";
 import { readLastGoodFile, saveLastGood } from "@/lib/status-notices-lastgood";
@@ -278,7 +278,13 @@ export async function applyNoticeOp(op: NoticeOp, actor: NoticeActor): Promise<N
         return LIMIT;
       }
       const change = runNoticeOp(before ? [noticeFromRowStrict(before)] : [], op, { now: now.toISOString(), newId: () => randomUUID() });
-      if (change.ok) await persistNoticeOp(tx, op, before, change.notice, actor, now);
+      if (change.ok) {
+        await persistNoticeOp(tx, op, before, change.notice, actor, now);
+        // The messages changed, so what the history search looks through changes with them (create sets its own).
+        if (op.kind === "add_entry" || op.kind === "edit_entry" || op.kind === "close") {
+          await tx.statusNotice.update({ where: { id: change.notice.id }, data: { searchText: noticeSearchText(change.notice) } });
+        }
+      }
       return change;
     }, { maxWait: 2000, timeout: 5000 });
   } catch (error) {

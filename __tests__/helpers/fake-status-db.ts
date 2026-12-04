@@ -15,18 +15,54 @@
 type Row = Record<string, unknown>
 type Where = Record<string, unknown>
 
+const comparable = (value: unknown): unknown => (value instanceof Date ? value.getTime() : value)
+const same = (have: unknown, want: unknown): boolean =>
+  want === null ? have === null || have === undefined : comparable(have) === comparable(want)
+
+/** The operators the store uses: in, not, gte, gt, lte, lt, has (lists), contains (text), and OR / AND lists. */
 function matches(row: Row, where: Where = {}): boolean {
   return Object.entries(where).every(([key, want]) => {
+    if (want === undefined) return true
+    if (key === 'OR') return (want as Where[]).some((w) => matches(row, w))
+    if (key === 'AND') return (want as Where[]).every((w) => matches(row, w))
     const have = row[key]
     if (want === null) return have === null || have === undefined
     if (typeof want === 'object' && !(want instanceof Date)) {
-      const rule = want as { in?: unknown[]; not?: unknown }
-      if (Array.isArray(rule.in)) return rule.in.includes(have)
-      if ('not' in rule) return have !== rule.not
+      const rule = want as { in?: unknown[]; not?: unknown; gte?: unknown; gt?: unknown; lte?: unknown; lt?: unknown; has?: unknown; contains?: string }
+      const checks: boolean[] = []
+      const number = (value: unknown) => comparable(value) as number
+      const ordered = have !== null && have !== undefined
+      if (Array.isArray(rule.in)) checks.push(rule.in.includes(have))
+      if ('not' in rule) checks.push(!same(have, rule.not))
+      if ('gte' in rule) checks.push(ordered && number(have) >= number(rule.gte))
+      if ('gt' in rule) checks.push(ordered && number(have) > number(rule.gt))
+      if ('lte' in rule) checks.push(ordered && number(have) <= number(rule.lte))
+      if ('lt' in rule) checks.push(ordered && number(have) < number(rule.lt))
+      if ('has' in rule) checks.push(Array.isArray(have) && have.includes(rule.has))
+      if (typeof rule.contains === 'string') checks.push(typeof have === 'string' && have.includes(rule.contains))
+      if (checks.length > 0) return checks.every(Boolean)
     }
-    return have === want
+    return same(have, want)
   })
 }
+
+type OrderBy = Record<string, 'asc' | 'desc'> | Array<Record<string, 'asc' | 'desc'>>
+
+/** Sort by Prisma's orderBy (one object or a list of them). */
+function ordered(rows: Row[], orderBy: OrderBy): Row[] {
+  const keys = (Array.isArray(orderBy) ? orderBy : [orderBy]).flatMap((o) => Object.entries(o))
+  const value = (v: unknown): number | string => (v instanceof Date ? v.getTime() : typeof v === 'bigint' ? Number(v) : (v as number | string))
+  return [...rows].sort((a, b) => {
+    for (const [key, direction] of keys) {
+      const [x, y] = [value(a[key]), value(b[key])]
+      if (x === y) continue
+      return (x < y ? -1 : 1) * (direction === 'desc' ? -1 : 1)
+    }
+    return 0
+  })
+}
+
+const window = (rows: Row[], skip?: number, take?: number): Row[] => rows.slice(skip ?? 0, take === undefined ? undefined : (skip ?? 0) + take)
 
 interface State {
   notices: Row[]
@@ -54,6 +90,8 @@ class FakeDb {
   failOn: ((call: string) => Error | null) | null = null
   /** When set, every notice query waits for it (a database that hangs). */
   hold: Promise<unknown> | null = null
+  /** The arguments of every statusNotice.findMany call (paging, ordering and filters show up here). */
+  finds: Array<Record<string, unknown>> = []
 
   reset(): void {
     this.state = emptyState()
@@ -63,6 +101,7 @@ class FakeDb {
     this.calls = []
     this.failOn = null
     this.hold = null
+    this.finds = []
   }
 
   private async enter(call: string): Promise<void> {
@@ -119,12 +158,12 @@ class FakeDb {
       }
     },
     statusNotice: {
-      findMany: async (args: { where?: Where; include?: unknown; take?: number } = {}) => {
+      findMany: async (args: { where?: Where; include?: unknown; orderBy?: OrderBy; skip?: number; take?: number } = {}) => {
         await this.enter('statusNotice.findMany')
-        const rows = this.state.notices
-          .filter((n) => matches(n, args.where))
-          .sort((a, b) => Number((b.ord as bigint) - (a.ord as bigint)))
-        return (args.take === undefined ? rows : rows.slice(0, args.take)).map((n) => this.withEntries(n, args.include))
+        this.finds.push(args as Record<string, unknown>)
+        const found = this.state.notices.filter((n) => matches(n, args.where))
+        const rows = args.orderBy ? ordered(found, args.orderBy) : found.sort((a, b) => Number((b.ord as bigint) - (a.ord as bigint)))
+        return window(rows, args.skip, args.take).map((n) => this.withEntries(n, args.include))
       },
       findFirst: async (args: { where?: Where; include?: unknown }) => {
         await this.enter('statusNotice.findFirst')
@@ -141,7 +180,7 @@ class FakeDb {
           throw Object.assign(new Error('Unique constraint failed on status_notices'), { code: 'P2002' })
         }
         this.state.ord += 1
-        const row = { authorRef: null, authorName: null, deletedAt: null, deletedBy: null, ...args.data, ord: BigInt(this.state.ord) }
+        const row = { authorRef: null, authorName: null, deletedAt: null, deletedBy: null, searchText: '', ...args.data, ord: BigInt(this.state.ord) }
         this.state.notices.push(row)
         return { ...row }
       },
@@ -151,6 +190,12 @@ class FakeDb {
         if (!found) throw Object.assign(new Error('Record to update not found'), { code: 'P2025' })
         Object.assign(found, args.data)
         return { ...found }
+      },
+      updateMany: async (args: { where?: Where; data: Row }) => {
+        await this.enter('statusNotice.updateMany')
+        const rows = this.state.notices.filter((n) => matches(n, args.where))
+        rows.forEach((n) => Object.assign(n, args.data))
+        return { count: rows.length }
       },
     },
     statusNoticeEntry: {
@@ -189,8 +234,13 @@ class FakeDb {
       createMany: async (args: { data: Row[]; skipDuplicates?: boolean }) => {
         await this.enter('statusFeedIncident.createMany')
         const fresh = args.data.filter((row) => !this.state.feed.some((f) => f.serviceKey === row.serviceKey && f.startedAt === row.startedAt))
-        this.state.feed.push(...fresh.map((row) => ({ ...row })))
+        this.state.feed.push(...fresh.map((row) => ({ id: `feed-${this.state.feed.length + 1}-${String(row.serviceKey)}`, ...row })))
         return { count: fresh.length }
+      },
+      findMany: async (args: { where?: Where; orderBy?: OrderBy; take?: number } = {}) => {
+        await this.enter('statusFeedIncident.findMany')
+        const found = this.state.feed.filter((f) => matches(f, args.where))
+        return window(args.orderBy ? ordered(found, args.orderBy) : found, 0, args.take).map((f) => ({ ...f }))
       },
     },
     systemSettings: {
@@ -235,4 +285,5 @@ export const fakeDb = new FakeDb()
 /** Forget everything the store keeps in memory between requests (cache, last good copy, import memo). */
 export function resetNoticeMemory(): void {
   delete (globalThis as { __statusNotices?: unknown }).__statusNotices
+  delete (globalThis as { __statusHistory?: unknown }).__statusHistory
 }

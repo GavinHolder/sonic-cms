@@ -199,6 +199,12 @@ export function noticePlaceTitle(names: readonly string[]): string {
   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
 }
 
+/** The heading of a notice: the places affected when any were given, otherwise its services joined with " • ". */
+export function noticeTitle(notice: PlaceSource & { services: readonly string[] }): string {
+  const names = noticePlaceNames(notice);
+  return names.length > 0 ? noticePlaceTitle(names) : notice.services.join(" • ");
+}
+
 // ── The thread: one incident, its updates underneath ────────────────────────
 
 /** The word on the badge of every message after the first. Carries the meaning, so colour is never the only cue. */
