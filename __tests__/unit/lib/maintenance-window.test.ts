@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { countdownLabel, durationLabel, maintenanceWindow, maintenanceWindowText } from "@/lib/maintenance-window";
-import { AREA_BADGES_SHOWN, areaBadges, noticePlaceRows } from "@/lib/status-notices";
+import { AREA_BADGES_SHOWN, areaBadges, badgedCardTitle, noticePlaceRows, noticeTitle, type PublicNotice } from "@/lib/status-notices";
+import { buildStatusView, unknownStatus } from "@/lib/network-status";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -44,7 +45,7 @@ describe("maintenanceWindow — phase, countdown and progress", () => {
   });
 
   it("is overdue after the end while the notice is still open", () => {
-    expect(open(endMs + 1)).toEqual({ phase: "overdue", label: "Overdue", percent: null, durationLabel: "5 hours" });
+    expect(open(endMs + 1)).toEqual({ phase: "overdue", label: "Past planned end time", percent: null, durationLabel: "5 hours" });
     expect(open(endMs + 3 * DAY)?.phase).toBe("overdue");
   });
 
@@ -99,7 +100,7 @@ describe("maintenanceWindow — windows that are incomplete or wrong", () => {
 
   it("with no start: is under way until the end, with no progress value, then overdue", () => {
     expect(open(endMs - 2 * HOUR - 40 * MIN, null, END)).toEqual({ phase: "active", label: "Ends in 2 h 40 min", percent: null, durationLabel: null });
-    expect(open(endMs + MIN, null, END)).toMatchObject({ phase: "overdue", label: "Overdue" });
+    expect(open(endMs + MIN, null, END)).toMatchObject({ phase: "overdue", label: "Past planned end time" });
   });
 
   it("a zero-length window has no duration and never divides by zero", () => {
@@ -224,5 +225,41 @@ describe("areaBadges — the badges in a card header", () => {
   it("keeps the towers row label the page already shows, and three badges before +N more", () => {
     expect(noticePlaceRows({ area: "", places }).map((row) => row.label)).toEqual(["Fibre areas", "Wireless towers"]);
     expect(AREA_BADGES_SHOWN).toBe(3);
+  });
+});
+
+describe("badgedCardTitle — the heading of a page card whose places are badges", () => {
+  it("outage: the services and the word outage, whatever the kind", () => {
+    expect(badgedCardTitle({ services: ["Fibre"], category: "outage", kind: "partial" })).toBe("Fibre outage");
+    expect(badgedCardTitle({ services: ["Fibre", "Wireless"], category: "outage", kind: "full" })).toBe("Fibre and Wireless outage");
+    expect(badgedCardTitle({ services: ["Fibre", "Wireless", "Voice"], category: "outage", kind: "full" })).toBe("Fibre, Wireless and Voice outage");
+  });
+
+  it("maintenance: the type, as the state line words it", () => {
+    expect(badgedCardTitle({ services: ["Fibre"], category: "maintenance", kind: "planned" })).toBe("Planned maintenance");
+    expect(badgedCardTitle({ services: ["Core", "Fibre"], category: "maintenance", kind: "emergency" })).toBe("Emergency maintenance");
+  });
+
+  it("information: the services", () => {
+    expect(badgedCardTitle({ services: ["Fibre", "Voice"], category: "info", kind: null })).toBe("Fibre and Voice");
+  });
+
+  const notice = (over: Partial<PublicNotice>): PublicNotice => ({
+    id: "n1", category: "outage", kind: "partial", services: ["Fibre"], area: "", places: { fibre: [], towers: [] },
+    status: "open", scheduledStart: null, scheduledEnd: null, createdAt: "2026-12-03T12:07:00.000Z", resolvedAt: null,
+    entries: [{ text: "Down.", at: "2026-12-03T12:07:00.000Z" }], ...over,
+  } as PublicNotice);
+  const card = (n: PublicNotice) =>
+    buildStatusView({ ...unknownStatus("2026-12-03T12:10:00.000Z"), notices: [n] }, "2026-12-03T12:10:00.000Z").outages[0];
+
+  it("is set on a page card with places, and only there; every other heading is unchanged", () => {
+    const withArea = notice({ area: "River bend" });
+    expect(card(withArea)).toMatchObject({ title: "River bend", badgeTitle: "Fibre outage" });
+    expect(noticeTitle(withArea)).toBe("River bend");
+    const withPlaces = notice({ services: ["Fibre", "Wireless"], kind: "full", places: { fibre: [{ id: "a", name: "Central" }], towers: [{ id: "t", name: "Water tower" }] } });
+    expect(card(withPlaces)).toMatchObject({ title: "Central, Water tower", badgeTitle: "Fibre and Wireless outage" });
+    const plain = card(notice({}));
+    expect(plain.title).toBe("Fibre");
+    expect("badgeTitle" in plain).toBe(false);
   });
 });

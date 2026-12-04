@@ -28,13 +28,16 @@ export interface MaintenanceWindowInput {
 
 export interface MaintenanceWindowState {
   phase: MaintenanceWindowPhase;
-  /** "Starts in 6 days", "Ends in 2 h 40 min", "In progress", "Overdue". Null when done. */
+  /** "Starts in 6 days", "Ends in 2 h 40 min", "In progress", "Past planned end time". Null when done. */
   label: string | null;
   /** How far through the window, 0 to 100. Only while active with both a start and an end. */
   percent: number | null;
   /** "5 hours", "1 hour 30 min", "2 days". Null without both times, or for a zero-length window. */
   durationLabel: string | null;
 }
+
+/** Visitors never read "Overdue": the page calls late work "In progress" (PUBLIC_PHASE_LABELS). */
+const OVERDUE_LABEL = "Past planned end time";
 
 const MINUTE_MS = 60_000;
 const MINUTES_PER_HOUR = 60;
@@ -104,7 +107,7 @@ export function maintenanceWindow(input: MaintenanceWindowInput): MaintenanceWin
     return { phase: "upcoming", label: `Starts in ${countdownLabel(start - now)}`, percent: null, durationLabel: length };
   }
   if (end !== null && now > end) {
-    return { phase: "overdue", label: "Overdue", percent: null, durationLabel: length };
+    return { phase: "overdue", label: OVERDUE_LABEL, percent: null, durationLabel: length };
   }
   if (end === null) return { phase: "active", label: "In progress", percent: null, durationLabel: length };
   const percent =

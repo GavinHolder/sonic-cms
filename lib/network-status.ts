@@ -27,6 +27,7 @@ import {
   noticeEndedAt,
   noticeLevel,
   noticePlaceRows,
+  badgedCardTitle,
   noticePlaceTitle,
   noticeThread,
   noticeTypeLabel,
@@ -559,6 +560,11 @@ export interface StatusCard {
   general: boolean;
   /** The places affected when given (see noticePlaceTitle), otherwise the service names joined with " • ". */
   title: string;
+  /**
+   * The heading the status page shows instead of `title` when the places are drawn as badges
+   * (see badgedCardTitle): services and type, e.g. "Fibre outage". Only set on a card with places.
+   */
+  badgeTitle?: string;
   /** "Fibre areas" / "Wireless towers" / "Other" rows shown under the message. Empty when no place was given. */
   where: NoticePlaceRow[];
   /** e.g. "Full outage • Fibre, Voice", "Planned maintenance • Core", "Completed • Core". */
@@ -731,6 +737,7 @@ export function buildStatusView(status: NetworkStatus, now: string | number = st
         services: notice.services,
         general: isGeneralNotice(notice),
         title: where.length > 0 ? noticePlaceTitle(where.flatMap((row) => row.names)) : notice.services.join(" • "),
+        ...(where.length > 0 ? { badgeTitle: badgedCardTitle(notice) } : {}),
         where,
         stateLine: `${place.word} • ${notice.services.join(", ")}`,
         tone: place.look.tone,

@@ -534,7 +534,7 @@
   font-weight: 600;
   color: var(--ns-muted);
 }
-/* The words carry the meaning ("Starts in…", "Ends in…", "Overdue"); the colour only supports them. */
+/* The words carry the meaning ("Starts in…", "Ends in…", "Past planned end time"); the colour only supports them. */
 .countdown {
   min-height: 35px;
   padding: 6px 14px;

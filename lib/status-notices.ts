@@ -225,6 +225,25 @@ export function areaBadges(rows: readonly NoticePlaceRow[]): AreaBadge[] {
   );
 }
 
+/** "Fibre", "Fibre and Wireless", "Fibre, Wireless and Voice". */
+function joinServices(services: readonly string[]): string {
+  if (services.length <= 1) return services.join("");
+  return `${services.slice(0, -1).join(", ")} and ${services[services.length - 1]}`;
+}
+
+/**
+ * The heading of a status PAGE card whose places show as badges (see areaBadges):
+ * the services and the type, since the place is already in the badges.
+ * "Fibre and Wireless outage", "Planned maintenance", "Emergency maintenance";
+ * an information notice reads as its services. Every other heading of a notice
+ * (notice bar, admin, Telegram) is noticeTitle, which is not changed by this.
+ */
+export function badgedCardTitle(notice: { services: readonly string[]; category: NoticeCategory; kind: NoticeKind | null }): string {
+  if (notice.category === "maintenance") return noticeTypeLabel(notice);
+  const services = joinServices(notice.services);
+  return notice.category === "outage" ? `${services} ${NOTICE_CATEGORY_LABELS.outage.toLowerCase()}` : services;
+}
+
 /** Every place name on a notice, in order: fibre areas, towers, then the other area. */
 export function noticePlaceNames(notice: PlaceSource): string[] {
   return noticePlaceRows(notice).flatMap((row) => row.names);

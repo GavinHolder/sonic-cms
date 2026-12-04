@@ -66,7 +66,8 @@ function IncidentCard({ card, expanded, onToggle }: IncidentCardProps) {
     <article className={styles.card}>
       <header className={`${styles.cardHead} ${styles.cardHeadSplit}`}>
         <div className={styles.cardHeadMain}>
-          <h3 className={styles.cardTitle}>{card.title}</h3>
+          {/* With badges the place is not repeated in the heading. */}
+          <h3 className={styles.cardTitle}>{card.badgeTitle ?? card.title}</h3>
           <p className={styles.stateLine} style={toneColour(card.tone)}>
             <Icon symbol={card.symbol} />
             {card.stateLine}
