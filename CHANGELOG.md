@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-04] v1.84.1 — Room for the website notice bar
+
+### Fixed
+- While the website notice bar is showing it pushes the navbar down, but pages only reserved room for the navbar itself, so the top of each section was hidden behind it. `--navbar-height` now means "space to reserve at the top" (navbar plus notice bar), so sections, policies, content pages and the calculator all clear it. Sections keep their fixed height; free-layout sections re-fit slightly smaller while the bar shows and return to normal when it is dismissed.
+- The navbar goes opaque at the right scroll position when the notice bar is showing.
+- Navbar call-to-action: a link to a home-page section (`#section`) did nothing on other pages. It now opens the home page at that section, and is still a real link (open in new tab works).
+
+---
+
 ## [2026-12-03] v1.84.0 — Status notices move to the database
 
 ### Changed

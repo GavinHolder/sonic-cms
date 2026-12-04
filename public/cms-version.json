@@ -1,13 +1,13 @@
 {
-  "version": "1.84.0",
+  "version": "1.84.1",
   "upstreamVersion": "1.72.0",
-  "date": "2026-12-03",
+  "date": "2026-12-04",
   "changelog": {
-    "features": [
-      "Network status notices are now stored in the database instead of a file, as the base for a permanent update history. Existing notices are imported automatically on first start; the public page, notice bar, admin list and Telegram bot behave as before",
-      "Deleted notices are kept on record (hidden) and the 200-notice limit no longer removes old notices; each notice records who created it"
+    "features": [],
+    "bugfixes": [
+      "Page content no longer sits behind the navbar while the website notice bar is showing: every page now reserves room for the bar plus the navbar",
+      "Navbar call-to-action button that points at a home-page section now works from every page"
     ],
-    "bugfixes": [],
     "breaking": []
   }
 }
