@@ -16,7 +16,7 @@ import {
   errorResponse,
   handleApiError,
 } from "@/lib/api-middleware";
-import { sniffMediaType, extensionFor, mediaClassOf } from "@/lib/media/sniff";
+import { classifyUpload, extensionFor, MOV_NOT_SUPPORTED_MESSAGE } from "@/lib/media/sniff";
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || "./public/uploads";
 const MAX_IMAGE_SIZE = parseInt(process.env.MAX_IMAGE_SIZE || "10485760");   // 10MB images
@@ -38,7 +38,7 @@ const ALLOWED_TYPES = [
  * ASSUMPTIONS:
  * 1. The caller is an authenticated EDITOR (requireRole) — but is still NOT trusted to
  *    describe the file: `file.type` and `file.name` are client-controlled.
- * 2. The file's real type is whatever sniffMediaType reads from its bytes; the stored
+ * 2. The file's real type is whatever classifyUpload reads from its bytes; the stored
  *    extension and recorded mimeType are derived from that alone.
  * 3. The whole file fits in memory (bounded by MAX_IMAGE_SIZE / MAX_VIDEO_SIZE).
  *
@@ -47,6 +47,7 @@ const ALLOWED_TYPES = [
  *   nothing written.
  * - Bytes are a real type this route does not accept (PDF, AVIF, …) → 400, nothing written.
  * - Bytes contradict the declared class (declared video, sniffed image) → 400, nothing written.
+ * - QuickTime (.mov) → 400 with export-as-MP4 guidance, nothing written.
  * - Valid image header but corrupt body → sharp throws → handleApiError (500), as before.
  * - DB insert fails → file is still stored and its URL returned, as before.
  */
@@ -71,7 +72,9 @@ export async function POST(request: NextRequest) {
     if (!ALLOWED_TYPES.includes(file.type)) {
       return errorResponse(
         "INVALID_FILE_TYPE",
-        `File type ${file.type} not allowed. Allowed types: ${ALLOWED_TYPES.join(", ")}`,
+        file.type === "video/quicktime"
+          ? MOV_NOT_SUPPORTED_MESSAGE
+          : `File type ${file.type} not allowed. Allowed types: ${ALLOWED_TYPES.join(", ")}`,
         400,
         "file"
       );
@@ -94,19 +97,17 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(await file.arrayBuffer());
 
     // Decide the real type from the bytes. The declared type and the filename are not trusted.
-    const sniffedType = sniffMediaType(buffer);
-    if (
-      !sniffedType ||
-      !ALLOWED_TYPES.includes(sniffedType) ||
-      mediaClassOf(sniffedType) !== mediaClassOf(file.type)
-    ) {
+    const verdict = classifyUpload(buffer, file.type, ALLOWED_TYPES);
+    if (!verdict.ok) {
       return errorResponse(
         "INVALID_FILE_TYPE",
-        `File content is not a supported ${isVideo ? "video" : "image"}. Allowed types: ${ALLOWED_TYPES.join(", ")}`,
+        verdict.message ??
+          `File content is not a supported ${isVideo ? "video" : "image"}. Allowed types: ${ALLOWED_TYPES.join(", ")}`,
         400,
         "file"
       );
     }
+    const sniffedType = verdict.type;
 
     // Create upload directory if it doesn't exist
     if (!existsSync(UPLOAD_DIR)) {
@@ -124,7 +125,7 @@ export async function POST(request: NextRequest) {
     let thumbnailUrl: string | null = null;
 
     // Process images with Sharp
-    if (mediaClassOf(sniffedType) === "image") {
+    if (verdict.kind === "image") {
       const image = sharp(buffer);
       const metadata = await image.metadata();
 

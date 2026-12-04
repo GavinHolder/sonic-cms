@@ -3,6 +3,10 @@ import {
   sniffMediaType,
   extensionFor,
   mediaClassOf,
+  isQuickTime,
+  looksLikeSvg,
+  classifyUpload,
+  MOV_NOT_SUPPORTED_MESSAGE,
   SNIFF_BYTES,
   type SniffedMediaType,
 } from '@/lib/media/sniff'
@@ -16,10 +20,12 @@ import {
   realPng,
   realWebp,
   HTML,
+  MOV,
   MP4,
   PDF,
   PNG_SIGNATURE,
   SVG,
+  SVG_WITH_SCRIPT,
   WEBM,
   XML_SVG,
 } from '../../helpers/media-fixtures'
@@ -74,6 +80,7 @@ describe('sniffMediaType — rejects', () => {
     expect(sniffMediaType(ascii('%PDF'))).toBeNull()
     expect(sniffMediaType(ascii('RIFF\0\0\0\0WEB'))).toBeNull()
     expect(sniffMediaType(ftyp('isom').slice(0, 11))).toBeNull()
+    expect(sniffMediaType(ftyp('3gp4', ['isom']).slice(0, 18))).toBeNull()
     expect(sniffMediaType(Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3]))).toBeNull()
   })
 
@@ -96,14 +103,46 @@ describe('sniffMediaType — rejects', () => {
   it('returns null for an ftyp box with a brand outside the allow-list', () => {
     for (const brand of ['qt  ', 'heic', 'M4A ', '3gp4', 'evil', '<svg', '\0\0\0\0']) {
       expect(sniffMediaType(ftyp(brand)), brand).toBeNull()
+      expect(sniffMediaType(ftyp(brand, ['3gp5', 'wxyz'])), brand).toBeNull()
     }
+  })
+
+  it('accepts MP4 when a COMPATIBLE brand inside the ftyp box is allow-listed', () => {
+    expect(sniffMediaType(ftyp('3gp4', ['isom']))).toBe('video/mp4')
+    expect(sniffMediaType(ftyp('3gp4', ['3gp4', '3gp5', 'mp42']))).toBe('video/mp4')
+    expect(sniffMediaType(ftyp('XAVC', ['mp42', 'iso2']))).toBe('video/mp4')
+  })
+
+  it('ignores brand-looking bytes that sit outside the ftyp box', () => {
+    const outside = concat(ftyp('3gp4', ['3gp5']).slice(0, 20), ascii('isomisomisomisom'), new Uint8Array(16))
+    expect(sniffMediaType(outside)).toBeNull()
+    const lyingSize = ftyp('3gp4', ['isom'])
+    lyingSize[3] = 16 // box says it ends before the compatible brand
+    expect(sniffMediaType(lyingSize)).toBeNull()
+  })
+
+  it('never treats QuickTime, audio-only or HEIF majors as MP4, whatever they list as compatible', () => {
+    for (const major of ['qt  ', 'M4A ', 'M4B ', 'heic', 'heix', 'mif1']) {
+      expect(sniffMediaType(ftyp(major, ['isom', 'mp42'])), major).toBeNull()
+    }
+    expect(isQuickTime(ftyp('qt  ', ['qt  ']))).toBe(true)
+    expect(isQuickTime(ftyp('qt  ', ['isom']))).toBe(true)
+    expect(isQuickTime(ftyp('isom', ['qt  ']))).toBe(false)
+    expect(isQuickTime(ascii('qt  '))).toBe(false)
+    expect(isQuickTime(new Uint8Array(0))).toBe(false)
+  })
+
+  it('recognises AVIF written with a mif1 major brand', () => {
+    expect(sniffMediaType(ftyp('mif1', ['mif1', 'avif', 'miaf']))).toBe('image/avif')
+    expect(sniffMediaType(ftyp('avis', ['isom']))).toBe('image/avif')
   })
 
   it('is case-sensitive: wrong-case signatures are not accepted', () => {
     expect(sniffMediaType(ftyp('ISOM'))).toBeNull()
     expect(sniffMediaType(ftyp('Mp42'))).toBeNull()
     expect(sniffMediaType(ftyp('m4v '))).toBeNull()
-    expect(sniffMediaType(ftyp('isom', 'FTYP'))).toBeNull()
+    expect(sniffMediaType(ftyp('isom', [], 'FTYP'))).toBeNull()
+    expect(sniffMediaType(ftyp('3gp4', ['ISOM']))).toBeNull()
     expect(sniffMediaType(ascii('%pdf-1.4\n'))).toBeNull()
     expect(sniffMediaType(ascii('gif89a....'))).toBeNull()
     expect(sniffMediaType(ascii('riff\0\0\0\0webpVP8 '))).toBeNull()
@@ -168,5 +207,103 @@ describe('mediaClassOf', () => {
     expect(mediaClassOf('text/html')).toBeNull()
     expect(mediaClassOf('application/octet-stream')).toBeNull()
     expect(mediaClassOf('application/pdf; charset=x')).toBeNull()
+  })
+})
+
+describe('looksLikeSvg', () => {
+  const yes: Array<[string, Uint8Array]> = [
+    ['bare <svg>', SVG],
+    ['XML prolog', XML_SVG],
+    ['prolog + comment + doctype', SVG_WITH_SCRIPT],
+    ['UTF-8 BOM', concat(Uint8Array.from([0xef, 0xbb, 0xbf]), SVG)],
+    ['leading whitespace', concat(ascii(' \r\n\t'), SVG)],
+    ['several comments', concat(ascii('<!-- a --><!-- b -->\n'), SVG)],
+    ['doctype with internal subset', concat(ascii('<!DOCTYPE svg [ <!ENTITY x "y"> ]>\n'), SVG)],
+    ['<svg> with no attributes', ascii('<svg><rect/></svg>')],
+    ['self-closing', ascii('<svg/>')],
+  ]
+  it.each(yes)('true for %s', (_label, bytes) => {
+    expect(looksLikeSvg(bytes)).toBe(true)
+    expect(sniffMediaType(bytes)).toBeNull()
+  })
+
+  const no: Array<[string, Uint8Array]> = [
+    ['empty', new Uint8Array(0)],
+    ['HTML document', HTML],
+    ['HTML embedding an svg', ascii('<html><body><svg></svg></body></html>')],
+    ['text before the svg', concat(ascii('hello '), SVG)],
+    ['another root element', ascii('<?xml version="1.0"?><svgx/>')],
+    ['uppercase root', ascii('<SVG></SVG>')],
+    ['script first', ascii('<script>1</script><svg/>')],
+    ['unterminated comment', ascii('<!-- <svg>')],
+    ['PDF', PDF],
+    ['MP4', MP4],
+    ['svg root beyond the sniff window', concat(ascii('<!--' + 'x'.repeat(SNIFF_BYTES) + '-->'), SVG)],
+  ]
+  it.each(no)('false for %s', (_label, bytes) => {
+    expect(looksLikeSvg(bytes)).toBe(false)
+  })
+
+  it('is false for real binary images', async () => {
+    for (const bytes of [await realPng(), await realJpeg(), await realWebp(), await realGif()]) {
+      expect(looksLikeSvg(bytes)).toBe(false)
+    }
+  })
+})
+
+describe('classifyUpload', () => {
+  const IMAGES_AND_VIDEO = ['image/jpeg', 'image/png', 'video/mp4']
+
+  it('accepts content that is recognised, allowed and of the declared class', async () => {
+    expect(classifyUpload(await realPng(), 'image/png', IMAGES_AND_VIDEO)).toEqual({
+      ok: true, type: 'image/png', kind: 'image',
+    })
+    expect(classifyUpload(await realJpeg(), 'image/png', IMAGES_AND_VIDEO)).toEqual({
+      ok: true, type: 'image/jpeg', kind: 'image',
+    })
+    expect(classifyUpload(MP4, 'video/x-m4v', IMAGES_AND_VIDEO)).toEqual({
+      ok: true, type: 'video/mp4', kind: 'video',
+    })
+    expect(classifyUpload(PDF, 'application/pdf', ['application/pdf'])).toEqual({
+      ok: true, type: 'application/pdf', kind: 'pdf',
+    })
+  })
+
+  it('rejects unrecognised content', () => {
+    for (const bytes of [SVG, HTML, new Uint8Array(0)]) {
+      expect(classifyUpload(bytes, 'image/png', IMAGES_AND_VIDEO)).toEqual({
+        ok: false, reason: 'unrecognised', message: null,
+      })
+    }
+  })
+
+  it('rejects a recognised type the caller does not allow', async () => {
+    expect(classifyUpload(PDF, 'application/pdf', IMAGES_AND_VIDEO)).toEqual({
+      ok: false, reason: 'not-allowed', message: null,
+    })
+    expect(classifyUpload(await realWebp(), 'image/webp', IMAGES_AND_VIDEO)).toEqual({
+      ok: false, reason: 'not-allowed', message: null,
+    })
+  })
+
+  it('rejects content whose class contradicts the declared type', async () => {
+    expect(classifyUpload(await realPng(), 'video/mp4', IMAGES_AND_VIDEO)).toEqual({
+      ok: false, reason: 'class-mismatch', message: null,
+    })
+    expect(classifyUpload(MP4, 'image/png', IMAGES_AND_VIDEO)).toEqual({
+      ok: false, reason: 'class-mismatch', message: null,
+    })
+    expect(classifyUpload(MP4, 'text/html', IMAGES_AND_VIDEO)).toEqual({
+      ok: false, reason: 'class-mismatch', message: null,
+    })
+  })
+
+  it('rejects QuickTime with a specific, user-facing message', () => {
+    for (const declared of ['video/quicktime', 'video/mp4']) {
+      expect(classifyUpload(MOV, declared, IMAGES_AND_VIDEO)).toEqual({
+        ok: false, reason: 'quicktime', message: MOV_NOT_SUPPORTED_MESSAGE,
+      })
+    }
+    expect(MOV_NOT_SUPPORTED_MESSAGE).toBe("MOV video isn't supported. Export it as MP4.")
   })
 })

@@ -13,7 +13,7 @@ import { Readable } from "stream";
 import prisma from "@/lib/prisma";
 import { authenticate, requireRole } from "@/lib/api-middleware";
 import { auditLog } from "@/lib/audit-log";
-import { sniffMediaType, extensionFor, mediaClassOf, SNIFF_BYTES } from "@/lib/media/sniff";
+import { classifyUpload, extensionFor, looksLikeSvg, mediaClassOf, SNIFF_BYTES } from "@/lib/media/sniff";
 
 /**
  * Simple Media Upload API
@@ -34,6 +34,14 @@ const WEBP_QUALITY = 85;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;   // 10 MB
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;  // 200 MB
 
+/** Content types (decided from the bytes) this route accepts. Images are re-encoded to WebP. */
+const ACCEPTED_TYPES = [
+  "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/tiff",
+  "video/mp4", "video/webm",
+  "application/pdf",
+] as const;
+const UNSUPPORTED_CONTENT_MESSAGE = "File content is not a supported image, video, or PDF.";
+
 async function ensureUploadDir() {
   if (!existsSync(UPLOAD_DIR)) {
     await mkdir(UPLOAD_DIR, { recursive: true });
@@ -50,9 +58,14 @@ async function ensureUploadDir() {
  *    download), and its first SNIFF_BYTES bytes are returned as `head` so the caller can
  *    type the content before giving the file its final name.
  *
+ * 3. Only the FIRST file part is stored; any further file parts are drained and ignored.
+ *
  * FAILURE MODES:
  * - Declared type is not image / video / PDF → rejected before anything is written.
  * - Over the size limit → holding file removed, rejected.
+ * - Malformed / truncated form, stream or disk error, client abort → holding file removed,
+ *   rejected.
+ * - Form has no file part → rejected with "No file provided" (never left pending).
  * - Process dies mid-upload → an inert `.upload` file is left behind (never a client-chosen
  *   extension).
  */
@@ -70,13 +83,27 @@ function parseMultipart(request: NextRequest): Promise<{
     const bb = Busboy({ headers: { "content-type": contentType } });
 
     let settled = false;
+    let sawFile = false;
+    // Removes the holding file (if one was started). Replaced once a file part begins.
+    let discardHolding: () => void = () => {};
     const finish = (val: Parameters<typeof resolve>[0] | Error) => {
       if (settled) return;
       settled = true;
       val instanceof Error ? reject(val) : resolve(val);
     };
+    const fail = (err: Error) => {
+      if (settled) return;
+      discardHolding();
+      finish(err);
+    };
 
     bb.on("file", (_fieldname: string, fileStream: import("stream").Readable, info: { filename: string; mimeType: string }) => {
+      if (sawFile) {
+        fileStream.resume(); // only the first file part is stored
+        return;
+      }
+      sawFile = true;
+
       const { filename, mimeType } = info;
       const isImage = mimeType.startsWith("image/");
       const isVideo = mimeType.startsWith("video/");
@@ -95,23 +122,30 @@ function parseMultipart(request: NextRequest): Promise<{
       const filePath   = join(UPLOAD_DIR, `${base}-${timestamp}.upload`);
       const writer     = createWriteStream(filePath);
 
+      // Unlink only once the writer has closed: unlinking earlier could race the pending
+      // open() and leave the file behind.
+      discardHolding = () => {
+        const remove = () => { unlink(filePath).catch(() => {}); };
+        if (writer.closed) remove();
+        else {
+          writer.once("close", remove);
+          writer.destroy();
+        }
+      };
+
       let size = 0;
       let head: Buffer = Buffer.alloc(0);
       const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
-      let oversized = false;
 
       fileStream.on("data", (chunk: Buffer) => {
         size += chunk.length;
         if (head.length < SNIFF_BYTES) {
           head = Buffer.concat([head, chunk.subarray(0, SNIFF_BYTES - head.length)]);
         }
-        if (!oversized && size > maxBytes) {
-          oversized = true;
+        if (!settled && size > maxBytes) {
           fileStream.destroy();
-          writer.destroy();
-          unlink(filePath).catch(() => {});
           const limitMB = maxBytes / 1024 / 1024;
-          finish(new Error(
+          fail(new Error(
             `File too large: ${(size / 1024 / 1024).toFixed(1)} MB. ` +
             `${isVideo ? "Videos" : "Images"} must be under ${limitMB} MB.`
           ));
@@ -121,14 +155,18 @@ function parseMultipart(request: NextRequest): Promise<{
       fileStream.pipe(writer);
 
       writer.on("finish", () => {
-        if (!oversized) finish({ base, timestamp, originalName: filename, mimeType, filePath, size, head });
+        finish({ base, timestamp, originalName: filename, mimeType, filePath, size, head });
       });
 
-      writer.on("error", (err: Error) => finish(err));
-      fileStream.on("error", (err: Error) => finish(err));
+      writer.on("error", (err: Error) => fail(err));
+      fileStream.on("error", (err: Error) => fail(err));
     });
 
-    bb.on("error", (err: Error) => finish(err));
+    bb.on("error", (err: Error) => fail(err));
+    // The whole form was parsed without a file part: answer instead of waiting forever.
+    bb.on("close", () => {
+      if (!sawFile) fail(new Error("No file provided"));
+    });
 
     // Feed the request body into busboy using Node.js 17+ Readable.fromWeb()
     const body = request.body;
@@ -139,6 +177,8 @@ function parseMultipart(request: NextRequest): Promise<{
 
     // Readable.fromWeb is available in Node.js 17+ (project uses Node 22)
     const nodeStream = Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]);
+    // pipe() does not forward errors: a client abort must still settle and clean up.
+    nodeStream.on("error", (err: Error) => fail(err));
     nodeStream.pipe(bb);
   });
 }
@@ -146,16 +186,22 @@ function parseMultipart(request: NextRequest): Promise<{
 /**
  * ASSUMPTIONS:
  * 1. The caller is an authenticated EDITOR — but is NOT trusted to describe the file.
- * 2. The file's type is whatever sniffMediaType reads from its first bytes; the stored
+ * 2. The file's type is whatever classifyUpload reads from its first bytes; the stored
  *    extension and recorded mimeType come from that alone (images are re-encoded to WebP).
+ * 3. SVG is accepted on the IMAGE path only, and only as INPUT to the image pipeline: it is
+ *    rasterised to WebP like every other image. It is never stored or served as SVG.
  *
  * FAILURE MODES:
- * - Content is not a recognised media type (SVG, HTML, text, empty), or contradicts the
- *   declared class (declared video, sniffed image) → holding file removed, 400.
+ * - Content is not a recognised media type (HTML, text, empty), or contradicts the declared
+ *   class (declared video, sniffed image; SVG declared as video/PDF) → holding file removed, 400.
+ * - QuickTime (.mov) → holding file removed, 400 with export-as-MP4 guidance.
  * - Image fails to decode → holding file removed, 400 (no orphan left on disk).
+ * - Any other throw before the file gets its final name → holding file removed, 400.
  * - DB insert fails → non-fatal, the file URL is still returned (unchanged).
  */
 export async function POST(request: NextRequest) {
+  // Set while an inert `.upload` holding file exists that has not been given its final name.
+  let holdingPath: string | null = null;
   try {
     const authUser = requireRole(request, "EDITOR");
     if (authUser instanceof Response) return authUser;
@@ -163,17 +209,20 @@ export async function POST(request: NextRequest) {
     await ensureUploadDir();
 
     const { base, timestamp, originalName, mimeType, filePath, size, head } = await parseMultipart(request);
+    holdingPath = filePath;
 
     // Decide the real type from the bytes. The declared type and the filename are not trusted.
-    const sniffedType = sniffMediaType(head);
-    const kind = sniffedType ? mediaClassOf(sniffedType) : null;
-    if (!sniffedType || !kind || kind !== mediaClassOf(mimeType)) {
-      await unlink(filePath).catch(() => {});
-      throw new Error("File content is not a supported image, video, or PDF.");
+    const verdict = classifyUpload(head, mimeType, ACCEPTED_TYPES);
+    // SVG is not a sniffable (storable) type; on the image path it is rasterised like any image.
+    const isSvgImage =
+      !verdict.ok && verdict.reason === "unrecognised" &&
+      mediaClassOf(mimeType) === "image" && looksLikeSvg(head);
+    if (!verdict.ok && !isSvgImage) {
+      throw new Error(verdict.message ?? UNSUPPORTED_CONTENT_MESSAGE);
     }
 
-    const isImage = kind === "image";
-    const isPdf   = kind === "pdf";
+    const isImage = isSvgImage || (verdict.ok && verdict.kind === "image");
+    const isPdf   = verdict.ok && verdict.kind === "pdf";
 
     let finalFilename: string;
     let finalUrl: string;
@@ -204,10 +253,12 @@ export async function POST(request: NextRequest) {
       finalUrl      = `/images/uploads/${webpFilename}`;
       finalMimeType = "image/webp";
     } else {
-      finalFilename = `${base}-${timestamp}.${extensionFor(sniffedType)}`;
+      if (!verdict.ok) throw new Error(UNSUPPORTED_CONTENT_MESSAGE); // unreachable; fails closed
+      finalFilename = `${base}-${timestamp}.${extensionFor(verdict.type)}`;
       await rename(filePath, join(UPLOAD_DIR, finalFilename));
+      holdingPath   = null;
       finalUrl      = `/images/uploads/${finalFilename}`;
-      finalMimeType = sniffedType;
+      finalMimeType = verdict.type;
     }
 
     // Create a MediaAsset DB record when the request is authenticated so
@@ -275,6 +326,7 @@ export async function POST(request: NextRequest) {
     });
 
   } catch (error) {
+    if (holdingPath) await unlink(holdingPath).catch(() => {});
     const msg = error instanceof Error ? error.message : "Upload failed";
     console.error("upload-simple error:", msg);
     return NextResponse.json({ error: msg }, { status: 400 });

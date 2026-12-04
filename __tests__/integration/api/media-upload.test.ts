@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { NextRequest } from 'next/server'
 import { UserRole } from '@prisma/client'
 import { generateAccessToken } from '@/lib/auth'
-import { sniffMediaType } from '@/lib/media/sniff'
+import { sniffMediaType, MOV_NOT_SUPPORTED_MESSAGE } from '@/lib/media/sniff'
 import {
+  ascii,
   concat,
   ftyp,
   realGif,
@@ -14,10 +15,12 @@ import {
   realPng,
   realWebp,
   HTML,
+  MOV,
   MP4,
   PDF,
   PNG_SIGNATURE,
   SVG,
+  SVG_WITH_SCRIPT,
   WEBM,
   XML_SVG,
 } from '../../helpers/media-fixtures'
@@ -144,6 +147,24 @@ describe('POST /api/media/upload — rejects files whose content is not an allow
     expect(readdirSync(UPLOADS)).toEqual([])
   })
 
+  it('refuses MOV video with specific guidance, whether declared honestly or as MP4', async () => {
+    for (const declared of ['video/quicktime', 'video/mp4']) {
+      const { res, json } = await upload(MOV, declared, 'clip.mov')
+      expect(res.status).toBe(400)
+      expect(json.error).toEqual({ code: 'INVALID_FILE_TYPE', message: MOV_NOT_SUPPORTED_MESSAGE, field: 'file' })
+    }
+    expect(readdirSync(UPLOADS)).toEqual([])
+  })
+
+  it('still rejects SVG however it is declared (this route never accepted SVG)', async () => {
+    for (const declared of ['image/svg+xml', 'image/png', 'image/webp']) {
+      const { res, json } = await upload(SVG_WITH_SCRIPT, declared, 'logo.svg')
+      expect(res.status).toBe(400)
+      expect(json.error.code).toBe('INVALID_FILE_TYPE')
+    }
+    expect(readdirSync(UPLOADS)).toEqual([])
+  })
+
   it('still rejects a declared type outside the allow-list (unchanged)', async () => {
     const { res, json } = await upload(SVG, 'image/svg+xml', 'x.svg')
     expect(res.status).toBe(400)
@@ -183,6 +204,7 @@ describe('POST /api/media/upload — accepts real media under a server-derived e
     ['MP4 named x.svg', MP4, 'video/mp4', 'x.svg', 'mp4', 'video/mp4'],
     ['MP4 named a.html.svg', MP4, 'video/mp4', 'a.html.svg', 'mp4', 'video/mp4'],
     ['WebM named x.html', WEBM, 'video/webm', 'x.html', 'webm', 'video/webm'],
+    ['MP4 with a 3GPP major brand and an isom compatible brand', ftyp('3gp4', ['isom']), 'video/mp4', 'phone.3gp', 'mp4', 'video/mp4'],
   ]
 
   it.each(cases)('%s', async (_label, make, declared, name, ext, mime) => {
@@ -236,7 +258,9 @@ describe('POST /api/media/upload-simple — rejects files whose content is not a
   const cases: Array<[string, Uint8Array, string, string]> = [
     ['SVG declared as video/mp4', SVG, 'video/mp4', 'clip.mp4'],
     ['SVG declared as video/mp4 with an .svg name', SVG, 'video/mp4', 'x.svg'],
-    ['SVG declared as image/svg+xml', SVG, 'image/svg+xml', 'x.svg'],
+    ['HTML declared as image/svg+xml', HTML, 'image/svg+xml', 'x.svg'],
+    ['HTML embedding an svg, declared as image/svg+xml', ascii('<html><body><svg></svg></body></html>'), 'image/svg+xml', 'x.svg'],
+    ['SVG declared as application/pdf', SVG, 'application/pdf', 'x.pdf'],
     ['XML+SVG declared as application/pdf', XML_SVG, 'application/pdf', 'x.svg'],
     ['HTML declared as application/pdf', HTML, 'application/pdf', 'x.pdf'],
     ['HTML declared as application/pdf with an .html name', HTML, 'application/pdf', 'x.html'],
@@ -275,6 +299,48 @@ describe('POST /api/media/upload-simple — rejects files whose content is not a
     expect(res.status).toBe(400)
     expect(json.error).toBe('Only images, videos, and PDFs are allowed.')
     expect(readdirSync(SIMPLE)).toEqual([])
+  })
+
+  it('refuses MOV video with specific guidance', async () => {
+    for (const declared of ['video/quicktime', 'video/mp4']) {
+      const { res, json } = await uploadSimple(form(MOV, declared, 'clip.mov'))
+      expect(res.status).toBe(400)
+      expect(json).toEqual({ error: MOV_NOT_SUPPORTED_MESSAGE })
+    }
+    expect(readdirSync(SIMPLE)).toEqual([])
+  })
+
+  it('answers 400 "No file provided" instead of hanging when the form has no file part', async () => {
+    const fd = new FormData()
+    fd.append('note', 'no file here')
+    const { res, json } = await uploadSimple(fd)
+    expect(res.status).toBe(400)
+    expect(json).toEqual({ error: 'No file provided' })
+    expect(readdirSync(SIMPLE)).toEqual([])
+
+    const empty = await uploadSimple(new FormData())
+    expect(empty.res.status).toBe(400)
+  })
+
+  it('removes the holding file when the upload is cut off mid-stream', async () => {
+    const boundary = '----testboundary'
+    const body = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n`
+      ),
+      Buffer.from(MP4),
+    ])
+    const { POST } = await import('@/app/api/media/upload-simple/route')
+    const res = await POST(
+      new NextRequest('http://localhost/api/media/upload-simple', {
+        method: 'POST',
+        body,
+        headers: { cookie, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      })
+    )
+    expect(res.status).toBe(400)
+    await vi.waitFor(() => expect(readdirSync(SIMPLE)).toEqual([]))
+    expect(db.mediaAsset.create).not.toHaveBeenCalled()
   })
 
   it('rejects a part with no filename and a generic type', async () => {
@@ -345,12 +411,36 @@ describe('POST /api/media/upload-simple — accepts real media under a server-de
     expect(record.fileSize).toBe(bytes.length)
   })
 
+  // SVG keeps working on this route exactly as before: it is rasterised by the image pipeline
+  // and only the WebP result is stored. It is never stored or served as SVG.
+  const svgs: Array<[string, Uint8Array, string, string]> = [
+    ['plain SVG declared as image/svg+xml', SVG, 'image/svg+xml', 'logo.svg'],
+    ['SVG with prolog, comment, doctype and a <script>', SVG_WITH_SCRIPT, 'image/svg+xml', 'logo.svg'],
+    ['SVG declared as image/png', SVG, 'image/png', 'logo.png'],
+    ['SVG with a UTF-8 BOM', concat(Uint8Array.from([0xef, 0xbb, 0xbf]), SVG), 'image/svg+xml', 'logo.svg'],
+  ]
+
+  it.each(svgs)('%s → rasterised to .webp, never stored as SVG', async (_label, bytes, declared, name) => {
+    const { res, json } = await uploadSimple(form(bytes, declared, name))
+    expect(res.status).toBe(200)
+    expect(json).toEqual({ success: true, mediaId: 'media-1', url: json.url, type: 'image' })
+    expect(json.url).toMatch(/^\/images\/uploads\/logo-\d+\.webp$/)
+
+    const stored = json.url.replace('/images/uploads/', '')
+    expect(readdirSync(SIMPLE)).toEqual([stored])
+    const out = readFileSync(join(SIMPLE, stored))
+    expect(sniffMediaType(Uint8Array.from(out))).toBe('image/webp')
+    expect(out.toString('latin1')).not.toMatch(/<svg|<script|alert\(/i)
+    expect(db.mediaAsset.create.mock.calls[0][0].data.mimeType).toBe('image/webp')
+  })
+
   const raw: Array<[string, Uint8Array, string, string, string, string, string]> = [
     ['MP4 named clip.mp4', MP4, 'video/mp4', 'clip.mp4', 'clip', 'mp4', 'video'],
     ['MP4 named x.svg', MP4, 'video/mp4', 'x.svg', 'x', 'mp4', 'video'],
     ['MP4 named x.html', MP4, 'video/mp4', 'x.html', 'x', 'mp4', 'video'],
     ['MP4 named a.html.svg', MP4, 'video/mp4', 'a.html.svg', 'a\\.html', 'mp4', 'video'],
     ['MP4 (M4V brand) declared as video/x-m4v', ftyp('M4V '), 'video/x-m4v', 'x.m4v', 'x', 'mp4', 'video'],
+    ['MP4 with a 3GPP major brand and an isom compatible brand', ftyp('3gp4', ['isom']), 'video/3gpp', 'phone.3gp', 'phone', 'mp4', 'video'],
     ['WebM named x.svg', WEBM, 'video/webm', 'x.svg', 'x', 'webm', 'video'],
     ['PDF named doc.pdf', PDF, 'application/pdf', 'doc.pdf', 'doc', 'pdf', 'pdf'],
     ['PDF named x.svg', PDF, 'application/pdf', 'x.svg', 'x', 'pdf', 'pdf'],

@@ -45,10 +45,10 @@ describe('app/api/media — stored extensions are never taken from the client fi
   })
 
   it.each(writers.map((f) => [rel(f), f]))(
-    '%s types the file with sniffMediaType and names it with extensionFor',
+    '%s types the file with classifyUpload and names it with extensionFor',
     (_name, file) => {
       const src = code(file)
-      expect(src).toMatch(/\bsniffMediaType\s*\(/)
+      expect(src).toMatch(/\bclassifyUpload\s*\(/)
       expect(src).toMatch(/\bextensionFor\s*\(/)
     }
   )
