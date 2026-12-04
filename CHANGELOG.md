@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-04] v1.85.0 — Status update history
+
+### Added
+- Admin, Update history: a new page listing every network status update ever posted, newest first and grouped by day, 20 a page. Search looks in the area, places, services and every message. Filters: month, category and service.
+- Removed notices stay listed there, marked "Removed". Each update opens a read-only timeline of its messages; edited messages show their latest wording.
+- Public status page: the Resolved tab is now paged and grouped by day, 10 a page, and can be narrowed to one service.
+- New setting for how long visitors see resolved notices: 1 to 30 days, default 30. It applies to the Resolved tab and to the resolved items of the live status answer. Staff always see everything in Update history.
+
+### Changed
+- Database migration: adds a search text column and indexes to the status notice tables. Older notices are made searchable the first time someone searches.
+
+### Notes
+- Days are grouped in UTC for now. They will follow the site's time zone once the time zone setting lands.
+
+---
+
 ## [2026-12-04] v1.84.1 — Room for the website notice bar
 
 ### Fixed

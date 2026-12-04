@@ -1,13 +1,14 @@
 {
-  "version": "1.84.1",
+  "version": "1.85.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-04",
   "changelog": {
-    "features": [],
-    "bugfixes": [
-      "Page content no longer sits behind the navbar while the website notice bar is showing: every page now reserves room for the bar plus the navbar",
-      "Navbar call-to-action button that points at a home-page section now works from every page"
+    "features": [
+      "Admin Update history page: every network status update ever posted, grouped by day, with search and month, category and service filters. Removed notices stay listed, and each update opens a read-only timeline",
+      "Public status page: the Resolved tab is now paged and grouped by day",
+      "New setting for how long visitors see resolved notices (1 to 30 days, default 30)"
     ],
+    "bugfixes": [],
     "breaking": []
   }
 }
