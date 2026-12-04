@@ -495,3 +495,111 @@
   .tab:active,
   .service:active { transform: none; }
 }
+
+/* ── Resolved history: day groups and page buttons ────────────────────────── */
+
+.historyLine {
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: var(--ns-muted);
+  font-variant-numeric: tabular-nums;
+}
+.historyNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  font-size: 15px;
+  color: var(--ns-text);
+  background: var(--ns-card);
+  border: 1px solid var(--ns-line);
+  border-left: 4px solid #b45309;
+  border-radius: 12px;
+}
+.day {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 28px 0 12px;
+  padding-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ns-muted);
+  border-bottom: 1px solid var(--ns-line);
+}
+.historyLine + div > div:first-child > .day { margin-top: 8px; }
+.dayCount {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 24px;
+}
+.pageList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pageGap {
+  display: flex;
+  align-items: center;
+  padding: 0 2px;
+  color: var(--ns-muted);
+}
+.pageButton {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ns-text);
+  background: var(--ns-card);
+  border: 1px solid #9aa3ba;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+.pageButton:hover:not(:disabled) { border-color: var(--ns-text); background: var(--ns-head); }
+.pageButton:active:not(:disabled) { transform: translateY(1px); }
+.pageButton:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+.pageButton:disabled {
+  color: var(--ns-muted);
+  border-color: var(--ns-line);
+  cursor: not-allowed;
+}
+.pageButton[aria-current="page"] {
+  color: var(--ns-card);
+  background: var(--ns-text);
+  border-color: var(--ns-text);
+}
+
+/* Phones: only the current page number sits between Newer and Older. */
+@media (max-width: 520px) {
+  .pageItem,
+  .pageGap { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pageButton { transition: none; }
+  .pageButton:active:not(:disabled) { transform: none; }
+}

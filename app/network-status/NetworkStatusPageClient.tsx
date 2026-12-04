@@ -23,6 +23,8 @@ import {
 import { useNetworkStatus } from "@/components/layout/useNetworkStatus";
 import LocalTime, { useHydrated } from "@/components/network-status/LocalTime";
 import IncidentThread from "./IncidentThread";
+import ResolvedHistory from "./ResolvedHistory";
+import { useResolvedHistory } from "./useResolvedHistory";
 import styles from "./network-status.module.css";
 
 const REFRESH_SECONDS = 30;
@@ -153,6 +155,30 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
     [view, service],
   );
   const cards = lists[tab];
+
+  // The Resolved tab is paged by the server (lib/status-history-server.ts). It is asked once
+  // when the page opens, for the count on the tab, and again with each refresh of the status
+  // while the tab is showing. Until it answers, and if it cannot, the live answer's list is used.
+  const [resolvedPage, setResolvedPage] = useState(1);
+  const [pagedService, setPagedService] = useState(service);
+  if (pagedService !== service) {
+    setPagedService(service);
+    setResolvedPage(1);
+  }
+  const history = useResolvedHistory(resolvedPage, service, tab === "resolved" ? status.generatedAt : "");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const goToResolvedPage = (next: number) => {
+    setResolvedPage(Math.max(1, next));
+    panelRef.current?.scrollIntoView({ block: "start" });
+  };
+  const counts: Record<StatusTab, number> = {
+    outages: lists.outages.length,
+    maintenance: lists.maintenance.length,
+    resolved: history.isError ? lists.resolved.length : history.data?.total ?? history.last?.total ?? lists.resolved.length,
+  };
+  const renderCard = (card: StatusCard) => (
+    <IncidentCard card={card} key={card.key} expanded={expandedCards.has(card.key)} onToggle={() => toggleCard(card.key)} />
+  );
   const scopeState = service === null ? overall : status.groups.find((g) => g.name === service)?.state ?? "unknown";
 
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -217,7 +243,7 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
                 onKeyDown={onTabKey}
               >
                 {STATUS_TAB_LABELS[t]}
-                <span className={styles.count}>{lists[t].length}</span>
+                <span className={styles.count}>{counts[t]}</span>
               </button>
             ))}
           </div>
@@ -250,7 +276,7 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
             </div>
           </aside>
 
-          <div id="ns-panel" role="tabpanel" aria-labelledby={`ns-tab-${tab}`} tabIndex={0} className={styles.tabPanel}>
+          <div id="ns-panel" role="tabpanel" aria-labelledby={`ns-tab-${tab}`} tabIndex={0} className={styles.tabPanel} ref={panelRef}>
             <div className={styles.top}>
               <h2 className={styles.heading}>{STATUS_TAB_LABELS[tab]} • {service ?? "All services"}</h2>
               <span className={styles.checked}>
@@ -258,15 +284,10 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
               </span>
             </div>
 
-            {!isLoading && !unavailable && cards.length > 0 ? (
-              cards.map((card) => (
-                <IncidentCard
-                  card={card}
-                  key={card.key}
-                  expanded={expandedCards.has(card.key)}
-                  onToggle={() => toggleCard(card.key)}
-                />
-              ))
+            {!isLoading && !unavailable && tab === "resolved" ? (
+              <ResolvedHistory query={history} service={service} onPage={goToResolvedPage} renderCard={renderCard} fallbackCards={cards} />
+            ) : !isLoading && !unavailable && cards.length > 0 ? (
+              cards.map(renderCard)
             ) : (
               <div className={styles.empty} style={toneColour(emptySymbol === "tick" ? "ok" : "neutral")}>
                 <Icon symbol={emptySymbol} className={styles.emptyIcon} />
