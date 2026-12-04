@@ -71,10 +71,16 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
   const { rule: blipRule, timezone } = historySettings(config);
   // The full list is only built in the browser, after the first draw, so the server and the browser draw the same thing first.
   const hydrated = useHydrated();
+  // The saved value itself is what the list shows as chosen, even one this browser or the server does not know,
+  // so it is never quietly shown as UTC and the server and the browser draw the same choice.
+  const rawTimezone: unknown = config.statusTimezone;
+  const storedTimezone = typeof rawTimezone === "string" && rawTimezone !== "" ? rawTimezone : HISTORY_DAY_ZONE;
   const timezones = useMemo(() => {
     const listed = hydrated ? browserTimezones() : [];
-    return [...new Set([HISTORY_DAY_ZONE, timezone, ...listed])];
-  }, [hydrated, timezone]);
+    return [...new Set([HISTORY_DAY_ZONE, storedTimezone, ...listed])];
+  }, [hydrated, storedTimezone]);
+  // Only worked out in the browser (after the first draw): the zone days are really counted in, when it is not the saved one.
+  const timezoneNote = hydrated && timezone !== storedTimezone;
 
   const canEditFeed = role === "SUPER_ADMIN";
   const enabled = config.statusEnabled ?? false;
@@ -263,8 +269,8 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
               className="form-select"
               id="statusTimezone"
               style={{ maxWidth: "22rem" }}
-              value={timezone}
-              aria-describedby="statusTimezoneHelp"
+              value={storedTimezone}
+              aria-describedby={timezoneNote ? "statusTimezoneHelp statusTimezoneNote" : "statusTimezoneHelp"}
               onChange={(e) => setField("statusTimezone", e.target.value)}
             >
               {timezones.map((zone) => (
@@ -275,8 +281,15 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
               Decides which day a status update is listed under, what counts as &ldquo;Today&rdquo; and
               &ldquo;Yesterday&rdquo;, and what a month covers in Update history. The default is UTC, which is how days
               have been counted until now: nothing changes until you choose your own timezone. The times shown on each
-              update are not changed by this.
+              update are not changed by this. Automatically detected incidents keep the date sent by the status feed, so
+              choose the timezone the feed uses.
             </div>
+            {timezoneNote && (
+              <div id="statusTimezoneNote" className="form-text fw-semibold">
+                The saved timezone &ldquo;{storedTimezone}&rdquo; cannot be used, so days are counted in {timezone}. Choose
+                a timezone from the list and save.
+              </div>
+            )}
           </div>
 
           <p className="small mb-3">
