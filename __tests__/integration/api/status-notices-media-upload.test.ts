@@ -9,6 +9,7 @@ import os from 'os'
 import path from 'path'
 import sharp from 'sharp'
 import { NextRequest } from 'next/server'
+import nextConfig from '../../../next.config'
 import { UserRole } from '@prisma/client'
 import { generateAccessToken, type JWTPayload } from '@/lib/auth'
 
@@ -39,14 +40,15 @@ import { GET as statusGET } from '@/app/api/public/network-status/route'
 import { POST as createPOST } from '@/app/api/status-notices/route'
 import { DELETE as noticeDELETE } from '@/app/api/status-notices/[id]/route'
 import { PATCH as entryPATCH } from '@/app/api/status-notices/[id]/entries/[entryId]/route'
-import { handleNoticeUpload, readUploadName, UPLOAD_MESSAGES, type UploadDeps } from '@/lib/status-notices-media-upload'
+import { handleNoticeUpload, readUploadName, NOTICE_UPLOAD_SLOTS, UPLOAD_MESSAGES, type UploadDeps } from '@/lib/status-notices-media-upload'
 import { servePublicNoticeMedia } from '@/lib/status-notices-media-serve'
 import { cleanTmpFiles, mediaFilePath, noticeMediaDir, sweepNoticeMedia, sweepNoticeMediaIfDue } from '@/lib/status-notices-media-store'
 import { resetLiveMedia } from '@/lib/status-notices-media-live'
-import { noticeMediaUrl } from '@/lib/notice-media-urls'
+import { noticeMediaUrl } from '@/lib/status-notices-media-urls'
 import { createSemaphore, createSlotPool } from '@/lib/media/semaphore'
 import { resetRateLimit } from '@/lib/rate-limit'
 import { noticeState } from '@/lib/status-notices-state'
+import { lastGoodFile } from '@/lib/status-notices-lastgood'
 import { readStatusNotices } from '@/lib/status-notices-server'
 import { buildStatusView, parseNetworkStatus } from '@/lib/network-status'
 
@@ -257,7 +259,7 @@ describe('POST /api/media/upload/notice', () => {
 
   it('a body that never arrives is given up on with 408, and the slot is freed', async () => {
     const hanging = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array([0xff, 0xd8, 0xff])) } })
-    const slots = createSlotPool(3, 2)
+    const slots = createSlotPool(4, 1)
     const result = await upload(null, { body: hanging, length: 5000 }, { deadlineMs: 60, slots })
     expect([result.status, result.code]).toEqual([408, 'UPLOAD_TIMEOUT'])
     expect(slots.inUse()).toBe(0)
@@ -270,9 +272,11 @@ describe('POST /api/media/upload/notice', () => {
       expect([(await upload(photo, { name })).status, (await upload(photo, { name })).code], name.slice(0, 12)).toEqual([400, 'BAD_NAME'])
     }
     expect(readUploadName(encodeURIComponent('evil\r\nSet-Cookie: x=1\u0000.jpg'))).toBe('evilSet-Cookie: x=1.jpg')
-    expect(readUploadName(encodeURIComponent('invoice‮gpj.exe⁦‏؜'))).toBe('invoicegpj.exe')
-    expect(readUploadName(encodeURIComponent('é.jpg'))).toBe('é.jpg') // NFC
-    expect(Array.from(readUploadName(encodeURIComponent('😀'.repeat(300))) ?? '')).toHaveLength(255)
+    expect(readUploadName(encodeURIComponent('invoice\u202Egpj.exe\u2066\u200F\u061C'))).toBe('invoicegpj.exe')
+    // L4: characters that take no room, and line / paragraph separators, go too.
+    expect(readUploadName(encodeURIComponent('pay\u200Bro\u200Cll\u200D\uFEFF\u180E.p\u2028n\u2029g'))).toBe('payroll.png')
+    expect(readUploadName(encodeURIComponent('e\u0301.jpg'))).toBe('\u00e9.jpg') // NFC
+    expect(Array.from(readUploadName(encodeURIComponent('\u{1F600}'.repeat(300))) ?? '')).toHaveLength(255)
     expect(readUploadName(null)).toBe('')
 
     const log = vi.spyOn(console, 'error')
@@ -300,17 +304,38 @@ describe('POST /api/media/upload/notice', () => {
     expect((await upload(photo, {}, deps)).status).toBe(201)
   })
 
-  it('test_concurrency_caps: 2 at once for one person, 3 in all, else 503 BUSY', async () => {
+  it('test_concurrency_caps (L2): 1 at once for one person, 4 in all, else 503 BUSY', async () => {
+    expect(NOTICE_UPLOAD_SLOTS).toEqual({ total: 4, perUser: 1 })
     const photo = await fx.plainJpeg()
-    const slots = createSlotPool(3, 2)
-    const held = [slots.acquire('user:7'), slots.acquire('user:7')]
-    const busy = await upload(photo, {}, { slots })
-    expect([busy.status, busy.code, busy.response.headers.get('retry-after')]).toEqual([503, 'BUSY', '2'])
-    held[0]?.()
-    expect((await upload(photo, {}, { slots })).status).toBe(201)
-    slots.acquire('user:8'); slots.acquire('user:9')
-    expect((await upload(photo, {}, { slots })).code).toBe('BUSY') // the pool is full
+    // The route's own slots: uploads that hang hold them until they are given up on.
+    const hang = (userId: string) => {
+      fakeDb.addUser(userId)
+      const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array([0xff, 0xd8, 0xff])) } })
+      return upload(null, { body, length: 5000, user: { ...SAM, userId } }, { deadlineMs: 400 })
+    }
+    const first = hang('20')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const second = await upload(photo, { user: { ...SAM, userId: '20' } }, {})
+    expect([second.status, second.code, second.response.headers.get('retry-after')]).toEqual([503, 'BUSY', '2']) // one per person
+    const others = ['21', '22', '23'].map(hang)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const fifth = await upload(photo, {}, {})
+    expect([fifth.status, fifth.code]).toEqual([503, 'BUSY']) // four in all
+    expect((await Promise.all([first, ...others])).map((r) => r.code)).toEqual(Array(4).fill('UPLOAD_TIMEOUT'))
+    expect((await upload(photo, {}, {})).status).toBe(201) // every slot was given back
     expect(fakeDb.state.media).toHaveLength(1)
+  })
+
+  it('L5: a failure is logged by its kind only, never with the error text (it can hold a path or a file name)', async () => {
+    const log = vi.spyOn(console, 'error')
+    const failed = await upload(await fx.plainJpeg(), { name: 'private-name.jpg' }, {
+      publish: async () => { throw Object.assign(new Error("EIO: i/o error, rename '/app/data/notice-media/tmp/abc' -> private-name"), { code: 'EIO' }) },
+    })
+    expect([failed.status, failed.code]).toEqual([500, 'UPLOAD_FAILED'])
+    const logged = JSON.stringify(log.mock.calls)
+    expect(logged).toContain('Error')
+    expect(logged).toContain('EIO')
+    for (const secret of ['/app/data', 'private-name', 'rename', 'i/o error']) expect(logged).not.toContain(secret)
   })
 
   it('test_sharp_queue_overflow_503 (F4): one photo converted at a time, a bounded line behind it', async () => {
@@ -406,7 +431,14 @@ describe('the clean-up', () => {
     expect([rowOf(fresh).expiredAt, rowOf(posted).expiredAt]).toEqual([null, null])
     expect(fakeDb.state.media).toHaveLength(3) // rows are never deleted
     expect(storedFiles().map((f) => path.basename(f)).sort()).toEqual([fresh, posted].flatMap((id) => [`${id}-full.webp`, `${id}-thumb.webp`]).sort())
-    expect(fakeDb.raw.at(-1)?.sql).toMatch(/UPDATE "status_notice_media" SET "expiredAt" = now\(\)\s+WHERE "noticeId" IS NULL AND "expiredAt" IS NULL AND "createdAt" < now\(\) - interval '24 hours'\s+RETURNING "id"/)
+    // R2: both times are sent as parameters (never the database's now(), which follows the session's time zone).
+    const sweep = fakeDb.raw.at(-1)
+    expect(sweep?.sql).toMatch(/UPDATE "status_notice_media" SET "expiredAt" = \?\s+WHERE "noticeId" IS NULL AND "expiredAt" IS NULL AND "createdAt" < \?\s+RETURNING "id"/)
+    expect(sweep?.sql).not.toMatch(/now\(\)|interval/i)
+    const [setTo, cutoff] = sweep?.values as [Date, Date]
+    expect(setTo).toBeInstanceOf(Date)
+    expect(setTo.getTime() - cutoff.getTime()).toBe(24 * HOUR)
+    expect(Math.abs(Date.now() - setTo.getTime())).toBeLessThan(60_000)
     expect(await sweepNoticeMedia()).toEqual({ expired: 0, tmpRemoved: 0 }) // again: nothing left to do
     // An expired photo cannot be posted.
     expect((await createPOST(json('POST', { ...NOTICE, mediaIds: [old] }))).status).toBe(400)
@@ -533,6 +565,16 @@ describe('serving a photo', () => {
     expect((await adminGet(media!.id, 'thumb', null)).status).toBe(401)
     expect((await adminGet(media!.id, 'thumb', { ...SAM, role: UserRole.VIEWER })).status).toBe(403)
     expect((await adminGet(media!.id)).status).toBe(200) // pending
+    // L1: the session outlives the account; the account is asked again.
+    for (const change of [{ isActive: false }, { isActive: true, role: 'VIEWER' }]) {
+      Object.assign(fakeDb.state.users[0], change)
+      expect((await adminGet(media!.id)).status).toBe(403)
+    }
+    Object.assign(fakeDb.state.users[0], { role: 'EDITOR' })
+    expect((await adminGet(media!.id)).status).toBe(200)
+    // The staff address needs its ?v=1 too, so the image optimizer cannot be made to keep a copy of an unposted photo.
+    const bare = new NextRequest(`http://localhost/api/status-notices/media/${media!.id}/thumb`, { headers: { cookie: cookie() } })
+    expect((await adminMediaGET(bare, { params: Promise.resolve({ id: media!.id, variant: 'thumb' }) })).status).toBe(404)
     expect((await adminGet('nope')).status).toBe(404)
     expect((await adminGet(media!.id, 'original')).status).toBe(404)
   })
@@ -563,8 +605,8 @@ describe('serving a photo', () => {
 
     fakeDb.failOn = (call) => (call.startsWith('statusNoticeMedia.') ? new Error('database is down') : null)
     expect((await publicGet(id)).status).toBe(200) // from the map
-    resetLiveMedia() // as after a restart: nothing in memory
-    expect((await publicGet(id)).status).toBe(200) // from the last good copy
+    resetLiveMedia() // the map is lost; the last good copy in memory still lists the photo
+    expect((await publicGet(id)).status).toBe(200)
     expect((await publicGet('00000000-0000-4000-8000-0000000000aa')).status).toBe(404)
     fakeDb.failOn = null
 
@@ -576,8 +618,57 @@ describe('serving a photo', () => {
     fakeDb.failOn = null
   })
 
-  // The image optimizer (/_next/image) is configured in next.config.ts, which this change does not touch:
-  // see the audit in the hand-over. Until `images.localPatterns` excludes /api/public/notice-media/**,
-  // nothing in this code base can make that refusal true, so there is nothing honest to assert here.
-  it.todo('test_next_image_optimizer_refuses_notice_media (needs the next.config images.localPatterns change: owner sign-off OQ-2)')
+  it('L3: the last good copy ON DISK is never trusted for photos (it can be older than a removal)', async () => {
+    const { media } = await upload(await fx.plainJpeg())
+    const id = media!.id
+    await readStatusNotices()
+    await post([id])
+    await noticeState().saving
+    expect(readFileSync(lastGoodFile(), 'utf8')).toContain(id) // the file on disk lists the photo
+    // As after a restart: nothing in memory, the file still there, the database not answering.
+    resetNoticeMemory()
+    fakeDb.failOn = (call) => (call.startsWith('statusNoticeMedia.') ? new Error('database is down') : null)
+    expect((await publicGet(id)).status).toBe(404)
+    fakeDb.failOn = null
+    expect((await publicGet(id)).status).toBe(200) // the database is the authority again
+  })
+
+  it('test_next_image_optimizer_refuses_notice_media (H1): every address carries ?v=1 and is a 404 without it', async () => {
+    const { media } = await upload(await fx.plainJpeg())
+    const id = media!.id
+    await post([id])
+    expect(noticeMediaUrl(id, 'full')).toBe(`/api/public/notice-media/${id}/full?v=1`)
+    const get = (pathAndQuery: string, variant: string) => publicMediaGET(new NextRequest(`http://localhost${pathAndQuery}`), { params: Promise.resolve({ id, variant }) })
+    const answer = async (response: Response) => JSON.stringify([response.status, Object.fromEntries(response.headers), await response.text()])
+    expect((await get(`/api/public/notice-media/${id}/full?v=1`, 'full')).status).toBe(200)
+    const unknown = await answer(await publicGet('00000000-0000-4000-8000-0000000000aa', 'full'))
+    for (const [address, variant] of [
+      [`/api/public/notice-media/${id}/full`, 'full'], // what /_next/image would fetch: no query
+      [`/api/public/notice-media/${id}/full?v=2`, 'full'],
+      [`/api/public/notice-media/${id}/full?v=`, 'full'],
+      [`/api/public/notice-media/${id}/full?V=1`, 'full'],
+      [`/api/public/notice-media/${id}/full?w=640&q=75`, 'full'],
+      [`/api/public/notice-media/${id}/full%3Fv=1`, 'full?v=1'], // the query hidden in the path: Next hands the route "full?v=1"
+    ]) {
+      expect(await answer(await get(address, variant)), address).toBe(unknown) // the same 404 as a photo that never existed
+    }
+    // A removed photo has no 304 either, with or without the query.
+    expect((await get(`/api/public/notice-media/${id}/full`, 'full')).headers.get('etag')).toBeNull()
+  })
+
+  it('next.config.ts has no images.localPatterns entry that would let the optimizer fetch a photo address with its query', () => {
+    // Without `localPatterns`, Next only optimizes local addresses that have NO query string, which
+    // the photo routes answer with 404. A pattern added later must not undo that.
+    const patterns = (nextConfig.images as { localPatterns?: Array<{ pathname?: string; search?: string }> } | undefined)?.localPatterns
+    const toRegex = (glob: string) => new RegExp(`^${glob.split('**').map((part) => part.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*')}$`)
+    const addresses = ['/api/public/notice-media/00000000-0000-4000-8000-000000000001/full', '/api/status-notices/media/00000000-0000-4000-8000-000000000001/thumb']
+    for (const pattern of patterns ?? []) {
+      const matchesPath = addresses.some((address) => toRegex(pattern.pathname ?? '**').test(address))
+      // `search: ''` (no query allowed) is the only safe setting for a pattern that reaches these paths.
+      if (matchesPath) expect(pattern.search, `images.localPatterns ${JSON.stringify(pattern)} would let /_next/image fetch notice photos`).toBe('')
+    }
+    // The checker itself: it must catch the dangerous shapes.
+    expect(toRegex('/api/**').test(addresses[0])).toBe(true)
+    expect(toRegex('/uploads/**').test(addresses[0])).toBe(false)
+  })
 })

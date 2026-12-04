@@ -48,10 +48,14 @@
  *     if (Y instanceof Response | NextResponse) return Y;
  * (requireSameOrigin imported from lib/api-middleware). Without it the handler is reported
  * as a violation, and it cannot be allowlisted away: a listed handler that is not guarded at
- * all is a violation too.
+ * all is a violation too. A key in SAME_ORIGIN_REQUIRED that matches no scanned handler
+ * (the route was moved or renamed) FAILS the run: unlike a stale allowlist entry, it means a
+ * route that needs the check is no longer under the rule.
  *
  * CLI:  node scripts/check-route-guards.mjs [--no-allowlist] [--all] [rootDir]
  *   --no-allowlist  ignore BASELINE_ALLOWLIST (lists every unguarded handler)
+ *   --strict-rules  with a rootDir other than this repository: also fail on a SAME_ORIGIN_REQUIRED
+ *                   key that matches no handler there (always on for this repository itself)
  *   --all           also list guarded handlers
  * Exit code 1 when any violation exists, no route files are found, or a directory cannot be read.
  */
@@ -544,7 +548,8 @@ function analyzeFile(rootDir, absPath, sameOriginRequired) {
  *   files: number,
  *   handlers: Array<{ key: string, file: string, method: string, status: "guarded"|"allowlisted"|"violation", reason?: string }>,
  *   guarded: object[], allowlisted: object[], violations: object[],
- *   stale: Array<{ key: string, why: string }>
+ *   stale: Array<{ key: string, why: string }>,
+ *   staleSameOrigin: Array<{ key: string, why: string }>  (a SAME_ORIGIN_REQUIRED key with no handler; fails the CLI)
  * }}
  */
 export function scanRoutes(rootDir, { allowlist = BASELINE_ALLOWLIST, sameOriginRequired = SAME_ORIGIN_REQUIRED } = {}) {
@@ -565,9 +570,14 @@ export function scanRoutes(rootDir, { allowlist = BASELINE_ALLOWLIST, sameOrigin
     if (!h) stale.push({ key, why: "handler no longer exists" });
     else if (h.status === "guarded") stale.push({ key, why: "handler is now guarded — remove the entry" });
   }
+  // A same-origin rule that names no handler protects nothing (the route moved or was renamed).
+  const staleSameOrigin = Object.keys(sameOriginRequired)
+    .filter((key) => !byKey.has(key))
+    .map((key) => ({ key, why: "no such handler: the route moved or was removed, so the same-origin rule protects nothing" }));
   return {
     files: files.length,
     handlers,
+    staleSameOrigin,
     guarded: handlers.filter((h) => h.status === "guarded"),
     allowlisted: handlers.filter((h) => h.status === "allowlisted"),
     violations: handlers.filter((h) => h.status === "violation"),
@@ -610,6 +620,15 @@ function main(argv) {
   for (const s of result.stale) console.warn(`WARNING stale allowlist entry ${s.key}: ${s.why}`);
   printTable("VIOLATIONS (mutating handler without a recognized guard)", result.violations);
 
+  // The built-in rule list describes THIS repository. When another tree is scanned (a fixture),
+  // its entries are expected to match nothing there, unless --strict-rules asks for the check.
+  const ownTree = rootDir === path.resolve(here, "..") || flags.has("--strict-rules");
+  const staleRules = ownTree ? result.staleSameOrigin : [];
+  for (const s of staleRules) console.error(`STALE same-origin rule ${s.key}: ${s.why}`);
+  if (staleRules.length > 0) {
+    console.log("\nFAIL: fix or remove the SAME_ORIGIN_REQUIRED entry above (a renamed upload route must stay under the rule).");
+    return 1;
+  }
   if (result.violations.length > 0) {
     console.log(
       "\nFAIL: guard the handler with requireRole/requireAuth as the first statement " +

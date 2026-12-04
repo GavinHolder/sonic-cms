@@ -104,6 +104,11 @@ export async function resolveClaimableMedia(tx: Tx, op: NoticeOp, before: Stored
   if (op.kind !== "create" && before === null) return { ok: true, media: undefined };
 
   const target = op.kind === "edit_entry" ? before?.entries.find((entry) => entry.id === op.entryId) : undefined;
+  // "No photos" for a message that has none changes nothing about photos: it is the same as
+  // not mentioning them. Decided before every other check, so a client that always sends
+  // `mediaIds: []` can still correct the text of a closing message, and a change without
+  // photos never asks the database about the account.
+  if (ids.length === 0 && (target === undefined || storedMediaIds(target).length === 0)) return { ok: true, media: undefined };
   if (target && (target.closing || target.supersededAt !== null)) return { ok: false, change: MEDIA_NOT_ALLOWED };
   if (!(await isLiveEditor(tx, actor?.ref))) return { ok: false, change: NOT_PERMITTED };
   if (ids.length === 0) return { ok: true, media: [] };

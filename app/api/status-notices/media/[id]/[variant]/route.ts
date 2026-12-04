@@ -7,7 +7,9 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireRole } from "@/lib/api-middleware";
+import { errorResponse, requireRole } from "@/lib/api-middleware";
+import { prisma } from "@/lib/prisma";
+import { isLiveEditor } from "@/lib/status-notices-media";
 import { serveAdminNoticeMedia } from "@/lib/status-notices-media-serve";
 import { noticeErrorResponse } from "@/lib/status-notices-http";
 
@@ -18,6 +20,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   try {
     const user = requireRole(request, "EDITOR");
     if (user instanceof NextResponse) return user;
+    // The session is good for hours after an account is switched off or lowered: ask again.
+    if (!(await isLiveEditor(prisma, `user:${user.userId}`))) return errorResponse("FORBIDDEN", "Your account can no longer view these photos.", 403);
 
     const { id, variant } = await context.params;
     return await serveAdminNoticeMedia(request, id, variant);

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -168,6 +169,20 @@ describe('route guard scan — the same-origin rule', () => {
     expect(scan(source).status).toBe('violation')
     expect(scan(source, { [KEY]: 'please let it through' }).status).toBe('violation')
   })
+
+  it('R3: a rule that names no handler (the route moved or was renamed) is reported, and fails the command', () => {
+    scan(GOOD)
+    const result = scanRoutes(root, { allowlist: {}, sameOriginRequired: { [KEY]: 'test', 'app/api/upload-renamed/route.ts#POST': 'test', 'app/api/upload/route.ts#PUT': 'test' } })
+    expect(result.staleSameOrigin.map((s: { key: string }) => s.key)).toEqual(['app/api/upload-renamed/route.ts#POST', 'app/api/upload/route.ts#PUT'])
+    expect(scanRoutes(repoRoot).staleSameOrigin).toEqual([])
+    // The command itself: exit code 1 and the stale key named, on a tree where the real rule's route does not exist.
+    const cli = (...args: string[]) => spawnSync(process.execPath, [path.join(repoRoot, 'scripts', 'check-route-guards.mjs'), ...args], { encoding: 'utf8' })
+    expect(cli().status).toBe(0) // this repository: the rule's route exists
+    const run = cli('--strict-rules', root)
+    expect(run.status).toBe(1)
+    expect(run.stderr + run.stdout).toContain('STALE same-origin rule app/api/media/upload/notice/route.ts#POST')
+    expect(run.stdout).not.toContain('PASS')
+  }, 60_000)
 
   it('the real upload route is under the rule and passes it', () => {
     const key = 'app/api/media/upload/notice/route.ts#POST'

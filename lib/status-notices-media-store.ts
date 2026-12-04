@@ -37,10 +37,7 @@ import { randomUUID } from "crypto";
 import { chmod, mkdir, readdir, rename, stat, statfs, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { prisma } from "@/lib/prisma";
-import { isNoticeMediaId } from "@/lib/status-notices-media-model";
-
-export const NOTICE_MEDIA_VARIANTS = ["full", "thumb"] as const;
-export type NoticeMediaVariant = (typeof NOTICE_MEDIA_VARIANTS)[number];
+import { NOTICE_MEDIA_VARIANTS, isNoticeMediaId, isNoticeMediaVariant, type NoticeMediaVariant } from "@/lib/status-notices-media-model";
 
 const GIB = 1024 * 1024 * 1024;
 /** Uploads are refused when the volume has less free room than this. */
@@ -54,10 +51,6 @@ export const MAX_PENDING_PER_USER = 12;
 export const TMP_MAX_AGE_MS = 60 * 60 * 1000;
 export const SWEEP_EVERY_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-export function isNoticeMediaVariant(value: unknown): value is NoticeMediaVariant {
-  return typeof value === "string" && (NOTICE_MEDIA_VARIANTS as readonly string[]).includes(value);
-}
 
 /** Worked out on each call, so it follows NOTICE_MEDIA_DIR and the working directory. */
 export function noticeMediaDir(): string {
@@ -179,13 +172,16 @@ export async function cleanTmpFiles(now: number = Date.now(), maxAgeMs: number =
  * file that cannot be removed stays on disk with its row already expired (it is
  * never served: an expired row is not live and is not shown to staff).
  */
-export async function sweepNoticeMedia(): Promise<{ expired: number; tmpRemoved: number }> {
-  const tmpRemoved = await cleanTmpFiles();
+export async function sweepNoticeMedia(now: Date = new Date()): Promise<{ expired: number; tmpRemoved: number }> {
+  const tmpRemoved = await cleanTmpFiles(now.getTime());
+  // Both times are sent from here, never the database's now(): the columns hold UTC without a
+  // zone, so now() in a session set to another time zone would be hours off.
+  const cutoff = new Date(now.getTime() - DAY_MS);
   let expired: Array<{ id: string }> = [];
   try {
     expired = await prisma.$queryRaw<Array<{ id: string }>>`
-      UPDATE "status_notice_media" SET "expiredAt" = now()
-       WHERE "noticeId" IS NULL AND "expiredAt" IS NULL AND "createdAt" < now() - interval '24 hours'
+      UPDATE "status_notice_media" SET "expiredAt" = ${now}
+       WHERE "noticeId" IS NULL AND "expiredAt" IS NULL AND "createdAt" < ${cutoff}
       RETURNING "id"`;
   } catch (error) {
     console.error("[status-notices] The photo clean-up could not read the database:", error);

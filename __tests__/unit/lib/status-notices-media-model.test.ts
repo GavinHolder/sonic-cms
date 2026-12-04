@@ -2,10 +2,10 @@ import { describe, it, expect } from 'vitest'
 import { parseStoredNotices, parseStoredNoticesStrict, toPublicNotices, type Notice } from '@/lib/status-notices'
 import { legacyExport, noticeFromRowStrict, noticesFromRows, rowToRawNotice, rowToRawNoticeBase, type NoticeRow } from '@/lib/status-notices-rows'
 import {
-  MAX_MEDIA_PER_ENTRY, entryMediaReadsClean, isNoticeMediaId, publicMediaField, readEntryMedia, sameMediaIds, withEntryMedia,
+  MAX_MEDIA_PER_ENTRY, NOTICE_MEDIA_VARIANTS, entryMediaReadsClean, isNoticeMediaVariant, isNoticeMediaId, publicMediaField, readEntryMedia, sameMediaIds, withEntryMedia,
 } from '@/lib/status-notices-media-model'
 import { buildStatusView, type NetworkStatus } from '@/lib/network-status'
-import { adminNoticeMediaUrl, noticeMediaUrl } from '@/lib/notice-media-urls'
+import { adminNoticeMediaUrl, noticeMediaUrl } from '@/lib/status-notices-media-urls'
 import { noticePhotoHeaders } from '@/lib/media/serve-headers'
 
 const mid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -124,10 +124,12 @@ describe('the status page cards', () => {
 })
 
 describe('addresses and headers', () => {
-  it('noticeMediaUrl is the only URL builder: relative, id escaped', () => {
-    expect(noticeMediaUrl(mid(1), 'thumb')).toBe(`/api/public/notice-media/${mid(1)}/thumb`)
-    expect(adminNoticeMediaUrl(mid(1), 'full')).toBe(`/api/status-notices/media/${mid(1)}/full`)
-    expect(noticeMediaUrl('../x?y', 'full')).toBe('/api/public/notice-media/..%2Fx%3Fy/full')
+  it('noticeMediaUrl is the only URL builder: relative, id escaped, always with ?v=1; one list of variants', () => {
+    expect(NOTICE_MEDIA_VARIANTS).toEqual(['full', 'thumb'])
+    expect(['full', 'thumb', 'original', '', 'full?v=1', null].map(isNoticeMediaVariant)).toEqual([true, true, false, false, false, false])
+    expect(noticeMediaUrl(mid(1), 'thumb')).toBe(`/api/public/notice-media/${mid(1)}/thumb?v=1`)
+    expect(adminNoticeMediaUrl(mid(1), 'full')).toBe(`/api/status-notices/media/${mid(1)}/full?v=1`)
+    expect(noticeMediaUrl('../x?y', 'full')).toBe('/api/public/notice-media/..%2Fx%3Fy/full?v=1')
   })
 
   it('noticePhotoHeaders: visitors get a short private cache, staff none; never immutable or public', () => {

@@ -43,7 +43,6 @@
 import { prisma } from "@/lib/prisma";
 import type { Notice } from "@/lib/status-notices";
 import { isNoticeMediaId } from "@/lib/status-notices-media-model";
-import { readLastGoodFile } from "@/lib/status-notices-lastgood";
 import { noticeState, settleWithin } from "@/lib/status-notices-state";
 
 export const LIVE_LOOKUP_TIMEOUT_MS = 2_000;
@@ -129,10 +128,16 @@ function ensureLoaded(): Promise<void> {
   return load;
 }
 
-/** Whether the last good copy of the notices lists this photo on a message visitors see. Never throws. */
-async function inLastGood(id: string): Promise<boolean> {
-  const notices = noticeState().lastGood ?? (await readLastGoodFile());
-  return (notices ?? []).some((notice) => liveMediaOf(notice).some(([mediaId]) => mediaId === id));
+/**
+ * Whether the last good copy of the notices THIS PROCESS holds lists the photo on
+ * a message visitors see. Only the copy in memory, which every commit patches,
+ * and never the file on disk: the file can be older than a removal (it is written
+ * in the background, and a restart reads whatever was last written), so trusting
+ * it could serve a photo that was already taken down. After a restart with the
+ * database down, photos are therefore not served until the database answers.
+ */
+function inLastGood(id: string): boolean {
+  return (noticeState().lastGood ?? []).some((notice) => liveMediaOf(notice).some(([mediaId]) => mediaId === id));
 }
 
 /** True when the map already says the photo is live (no database, no waiting). */

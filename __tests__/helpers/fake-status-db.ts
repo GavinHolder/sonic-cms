@@ -198,10 +198,10 @@ class FakeDb {
       await this.enter('$queryRaw')
       const sql = strings.join('?')
       this.raw.push({ sql, values })
-      if (!/UPDATE "status_notice_media" SET "expiredAt"/.test(sql)) throw new Error(`fake database: unknown raw query: ${sql}`)
-      const cutoff = Date.now() - 24 * 60 * 60 * 1000
-      const rows = this.state.media.filter((m) => m.noticeId === null && m.expiredAt === null && (m.createdAt as Date).getTime() < cutoff)
-      rows.forEach((m) => { m.expiredAt = new Date() })
+      if (!/UPDATE "status_notice_media" SET "expiredAt" = \?\s+WHERE[^?]*"createdAt" < \?/.test(sql)) throw new Error(`fake database: unknown raw query: ${sql}`)
+      const [setTo, cutoff] = values as [Date, Date]
+      const rows = this.state.media.filter((m) => m.noticeId === null && m.expiredAt === null && (m.createdAt as Date).getTime() < cutoff.getTime())
+      rows.forEach((m) => { m.expiredAt = setTo })
       return rows.map((m) => ({ id: m.id }))
     },
     $transaction: async <T>(run: ((tx: FakeDb['client']) => Promise<T>) | Array<Promise<unknown>>, options?: Record<string, unknown>): Promise<T> => {

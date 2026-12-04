@@ -43,6 +43,14 @@ export const MEDIA_NOT_ALLOWED_MESSAGE = "Photos cannot be added to this message
 export const MEDIA_UNAVAILABLE_MESSAGE = "One of the photos is no longer available. Remove it and add it again.";
 export const MEDIA_TOO_MANY_MESSAGE = `Up to ${MAX_MEDIA_PER_ENTRY} photos per message.`;
 
+/** The two stored sizes of a photo. THE one definition: paths, URLs and routes all read it from here. */
+export const NOTICE_MEDIA_VARIANTS = ["full", "thumb"] as const;
+export type NoticeMediaVariant = (typeof NOTICE_MEDIA_VARIANTS)[number];
+
+export function isNoticeMediaVariant(value: unknown): value is NoticeMediaVariant {
+  return typeof value === "string" && (NOTICE_MEDIA_VARIANTS as readonly string[]).includes(value);
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** A lower-case UUID, the only form the server makes. Anything else is never looked up. */

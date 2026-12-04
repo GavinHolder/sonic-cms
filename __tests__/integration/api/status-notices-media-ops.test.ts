@@ -291,15 +291,17 @@ describe('correcting a message (edit_entry)', () => {
     const notice = await create()
     const closed = ok(await applyNoticeOp({ kind: 'close', noticeId: notice.id, message: 'Fixed.' }, SAM))
     const closing = closed.entries.find((e) => e.closing) as Notice['entries'][number]
-    for (const mediaIds of [[A], []]) {
-      expect(await edit(closed, closing.id, 'Fixed.', mediaIds)).toMatchObject({ ok: false, code: 'MEDIA_NOT_ALLOWED', message: MEDIA_NOT_ALLOWED_MESSAGE })
-    }
+    expect(await edit(closed, closing.id, 'Fixed.', [A])).toMatchObject({ ok: false, code: 'MEDIA_NOT_ALLOWED', message: MEDIA_NOT_ALLOWED_MESSAGE })
     const response = await entryPATCH(request('PATCH', { text: 'Fixed.', mediaIds: [A] }), { params: Promise.resolve({ id: notice.id, entryId: closing.id }) })
     expect(response.status).toBe(400)
     expect((await response.json()).error.code).toBe('MEDIA_NOT_ALLOWED')
     expect(row(A).noticeId).toBeNull()
-    // Its text can still be corrected.
+    // Its text can still be corrected, also by a client that always sends `mediaIds: []` (R1).
     expect((await edit(closed, closing.id, 'Fixed at 10:00.')).ok).toBe(true)
+    const patched = await entryPATCH(request('PATCH', { text: 'Fixed at 10:05.', mediaIds: [] }), { params: Promise.resolve({ id: notice.id, entryId: closing.id }) })
+    expect(patched.status).toBe(200)
+    expect((await stored(notice.id)).entries.find((e) => e.closing)?.text).toBe('Fixed at 10:05.')
+    expect(fakeDb.entriesOf(notice.id).find((e) => e.id === closing.id)?.revisions).toEqual([expect.not.objectContaining({ priorMediaIds: expect.anything() }), expect.not.objectContaining({ priorMediaIds: expect.anything() })])
   })
 
   it('test_superseded_entry_media_hidden: a replaced closing message cannot be given photos', async () => {
@@ -313,6 +315,24 @@ describe('correcting a message (edit_entry)', () => {
     const change = await applyNoticeOp({ kind: 'edit_entry', noticeId: notice.id, entryId: firstClosing, text: 'Fixed.', mediaIds: [A] }, SAM)
     expect(change).toMatchObject({ ok: false, code: 'MEDIA_NOT_ALLOWED' })
     expect(row(A).noticeId).toBeNull()
+  })
+
+  it('R1: `mediaIds: []` for a message without photos is the same as not mentioning photos: no account or photo lookup', async () => {
+    const notice = await create()
+    fakeDb.calls = []
+    ok(await edit(notice, notice.entries[0].id, 'Fibre is down in the north.', []))
+    ok(await applyNoticeOp({ kind: 'add_entry', noticeId: notice.id, text: 'Engineers on site.', mediaIds: [] }, SAM))
+    ok(await applyNoticeOp({ kind: 'create', input: INPUT, mediaIds: [] }, { ref: 'telegram:42', name: 'bot' }))
+    expect(fakeDb.calls).not.toContain('user.findUnique')
+    expect(fakeDb.calls.filter((c) => c.startsWith('statusNoticeMedia.'))).toEqual([])
+    expect(fakeDb.entriesOf(notice.id)[0].revisions).toEqual([{ text: 'Fibre is down.', at: expect.any(String), authorRef: SAM.ref, authorName: SAM.name }])
+    expect(JSON.stringify(await readStatusNotices())).not.toContain('media')
+    // Taking the photos OFF a message that has some is a photo change, and is still checked.
+    await pending(A)
+    const withPhoto = await create([A])
+    Object.assign(fakeDb.state.users.find((u) => u.id === '7') as object, { isActive: false })
+    expect(await edit(withPhoto, withPhoto.entries[0].id, 'Fibre is down.', [])).toMatchObject({ ok: false, code: 'MEDIA_NOT_ALLOWED' })
+    expect(row(A).detachedAt).toBeNull()
   })
 
   it('a notice that does not exist is still "not found", and nothing is claimed', async () => {

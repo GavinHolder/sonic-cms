@@ -13,6 +13,10 @@
  *    posted, one taken off its message, one on a removed notice, a bad id, a bad
  *    variant, a missing file. Nobody can tell them apart from outside.
  * 4. The headers come from lib/media/serve-headers.ts and are set only here.
+ * 5. An address without the `?v=1` every built address carries is a "no" too
+ *    (lib/status-notices-media-urls.ts): that is what keeps the Next image
+ *    optimizer, which only fetches local addresses without a query, from ever
+ *    holding a copy of a photo.
  *
  * ASSUMPTIONS:
  * 1. A photo's content never changes once stored, so its ETag is its id and variant.
@@ -34,13 +38,19 @@ import { NextResponse, type NextRequest } from "next/server";
 import { noticePhotoHeaders } from "@/lib/media/serve-headers";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimitWith, getClientIp, isRateLimited, type RateLimitOptions } from "@/lib/rate-limit";
-import { isNoticeMediaId } from "@/lib/status-notices-media-model";
+import { isNoticeMediaId, isNoticeMediaVariant, type NoticeMediaVariant } from "@/lib/status-notices-media-model";
+import { NOTICE_MEDIA_QUERY } from "@/lib/status-notices-media-urls";
 import { isKnownLiveMedia, isLiveNoticeMedia } from "@/lib/status-notices-media-live";
-import { isNoticeMediaVariant, mediaFilePath, type NoticeMediaVariant } from "@/lib/status-notices-media-store";
+import { mediaFilePath } from "@/lib/status-notices-media-store";
 
 /** The one "no" (invariant 3). */
 export function noticeMediaNotFound(): NextResponse {
   return new NextResponse(null, { status: 404, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+}
+
+/** Whether the address carries the query every built address has (invariant 5). */
+function hasMediaQuery(request: NextRequest): boolean {
+  return request.nextUrl.searchParams.get(NOTICE_MEDIA_QUERY.name) === NOTICE_MEDIA_QUERY.value;
 }
 
 function etagMatches(request: NextRequest, etag: string): boolean {
@@ -80,7 +90,7 @@ export async function serveNoticeMedia(request: NextRequest, row: { id: string }
  * FAILURE MODES: see the module comment. `limiter` = own limits and clock (tests).
  */
 export async function servePublicNoticeMedia(request: NextRequest, id: string, variant: string, limiter?: RateLimitOptions): Promise<NextResponse> {
-  if (!isNoticeMediaId(id) || !isNoticeMediaVariant(variant)) {
+  if (!hasMediaQuery(request) || !isNoticeMediaId(id) || !isNoticeMediaVariant(variant)) {
     checkRateLimitWith(getClientIp(request), "noticeMedia404", limiter);
     return noticeMediaNotFound();
   }
@@ -105,7 +115,7 @@ export async function servePublicNoticeMedia(request: NextRequest, id: string, v
  * see an error rather than a wrong "not found").
  */
 export async function serveAdminNoticeMedia(request: NextRequest, id: string, variant: string): Promise<NextResponse> {
-  if (!isNoticeMediaId(id) || !isNoticeMediaVariant(variant)) return noticeMediaNotFound();
+  if (!hasMediaQuery(request) || !isNoticeMediaId(id) || !isNoticeMediaVariant(variant)) return noticeMediaNotFound();
   const row = await prisma.statusNoticeMedia.findFirst({ where: { id, state: "ready", expiredAt: null }, select: { id: true } });
   return serveNoticeMedia(request, row, variant, { admin: true });
 }

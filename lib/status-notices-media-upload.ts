@@ -24,7 +24,7 @@
  *    requireSameOrigin.
  * 2. One server process: the slots, the image queue and the rate limit are in memory.
  * 3. The quota checks are read-then-act, so two uploads at the same moment can
- *    overshoot a quota by one file. Accepted (the slots allow two per person).
+ *    overshoot a quota by one file. Accepted (two different people at the same moment).
  */
 
 import { createHash, randomUUID } from "crypto";
@@ -103,10 +103,13 @@ export interface UploadDeps {
 type Gates = { slots: SlotPool; imageQueue: Semaphore };
 type GateHolder = { __statusNoticeMediaGates?: Gates };
 
-/** At most 2 uploads at once for one person and 3 in all; one photo converted at a time, 4 waiting. */
+/** Uploads running at once: one for one person, four in all. */
+export const NOTICE_UPLOAD_SLOTS = { total: 4, perUser: 1 } as const;
+
+/** The upload slots, and the line for converting: one photo at a time, 4 waiting. */
 function gates(): Gates {
   const holder = globalThis as GateHolder;
-  holder.__statusNoticeMediaGates ??= { slots: createSlotPool(3, 2), imageQueue: createSemaphore(1, 4) };
+  holder.__statusNoticeMediaGates ??= { slots: createSlotPool(NOTICE_UPLOAD_SLOTS.total, NOTICE_UPLOAD_SLOTS.perUser), imageQueue: createSemaphore(1, 4) };
   return holder.__statusNoticeMediaGates;
 }
 
@@ -114,9 +117,12 @@ function refuse(status: number, code: string, message: string, headers?: Record<
   return NextResponse.json({ success: false, error: { code, message } }, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
-// Control characters, and the characters that reorder text on screen
-// (U+061C, U+200E/F, U+202A-202E, U+2066-2069), which can make a name read as another.
-const UNSAFE_NAME_CHARS = /[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g;
+// Written as \u escapes on purpose: none of these can be seen in an editor.
+// - control characters (U+0000-001F, U+007F-009F), line and paragraph separators (U+2028/2029);
+// - characters that reorder text on screen, which can make a name read as another
+//   (U+061C, U+200E/F, U+202A-202E, U+2066-2069);
+// - characters that take no room (U+200B-200D, U+FEFF, U+180E).
+const UNSAFE_NAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
 
 /**
  * The display name from the X-Upload-Name header: decoded, cleaned, NFC, at
@@ -248,9 +254,9 @@ async function storeUpload(request: NextRequest, user: JWTPayload, ref: string, 
  * - The account was switched off, removed or lowered below editor → 403 FORBIDDEN.
  * - No usable Content-Length, or 0 → 400 EMPTY. Over 8 MB → 413 TOO_LARGE.
  * - A name that cannot be decoded → 400 BAD_NAME.
- * - 2 uploads by this person, or 3 in all, already running → 503 BUSY.
+ * - 1 upload by this person, or 4 in all, already running → 503 BUSY.
  * - Over a quota → 429 QUOTA; no room on the server → 507 STORAGE_FULL.
- * - The database or the disk fails → 500 UPLOAD_FAILED, logged without the file name.
+ * - The database or the disk fails → 500 UPLOAD_FAILED; only the error's name and code are logged.
  */
 export async function handleNoticeUpload(request: NextRequest, user: JWTPayload, deps: UploadDeps = {}): Promise<NextResponse> {
   const ref = `user:${user.userId}`;
@@ -276,7 +282,10 @@ export async function handleNoticeUpload(request: NextRequest, user: JWTPayload,
     tmp = await newTmpPath();
     return await storeUpload(request, user, ref, name, declared, tmp, deps);
   } catch (error) {
-    console.error("[status-notices] A photo upload failed:", error instanceof Error ? error.message : "unknown error");
+    // Only the kind of error. Its message can carry a path, a file name or database text.
+    const name = error instanceof Error ? error.name : "unknown";
+    const code = typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "none";
+    console.error(`[status-notices] A photo upload failed (${name}, code ${code}).`);
     return refuse(500, "UPLOAD_FAILED", UPLOAD_MESSAGES.FAILED);
   } finally {
     release?.();
