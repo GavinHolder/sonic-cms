@@ -377,7 +377,9 @@ export default function Navbar() {
       const top = container ? container.scrollTop : window.scrollY;
       // The hero fills ~one viewport (sections are 100vh). Stay transparent while the
       // hero is on screen; go opaque only once it has scrolled up behind the navbar.
-      const heroThreshold = window.innerHeight - navbarHeight;
+      // The website notice bar sits above the navbar, so the navbar's bottom edge is lower.
+      const noticeOffset = parseFloat(document.documentElement.style.getPropertyValue("--site-notice-offset")) || 0;
+      const heroThreshold = window.innerHeight - navbarHeight - noticeOffset;
       const isScrolled = top > Math.max(20, heroThreshold);
       setScrolled(isScrolled);
       // "Hide over hero" mode reveals the navbar as soon as the user scrolls a little.
@@ -423,14 +425,25 @@ export default function Navbar() {
   };
 
   // A CTA pointing at "#section" only resolves on the landing page; as a plain link it did
-  // nothing anywhere else. Route it through scrollToSection (scrolls in place, or goes to
-  // "/#section" from other pages). Any other href stays a normal link, as before.
+  // nothing anywhere else. It stays a real link to "/#section" (open-in-new-tab, copy link,
+  // no-JS all work); a plain left click is taken over by scrollToSection (scrolls in place,
+  // or goes to "/#section" from other pages). Any other href stays a normal link, as before.
   const ctaSectionId = (() => {
     const href = ctaConfig.href || "";
     if (!href.startsWith("#") || href.length < 2) return null;
     try { return decodeURIComponent(href.slice(1)); } catch { return href.slice(1); }
   })();
-  const ctaLinkProps = ctaSectionId ? { onClick: () => scrollToSection(ctaSectionId) } : { href: ctaConfig.href };
+  const ctaLinkProps = ctaSectionId
+    ? {
+        href: "/#" + encodeURIComponent(ctaSectionId),
+        onClick: (e: React.MouseEvent) => {
+          // Modified / non-left clicks keep the browser's own behaviour (new tab, new window).
+          if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          scrollToSection(ctaSectionId);
+        },
+      }
+    : { href: ctaConfig.href };
 
   // Social icons configured for the tall navbar (only those with a URL)
   const activeSocials = TALL_SOCIALS.filter(({ key }) => socials[key]);
