@@ -8,7 +8,7 @@ export default function NetworkStatusHistoryPage() {
   return (
     <AdminLayout
       title="Update History"
-      subtitle="Every network status update ever posted, newest first. Nothing is removed from this record."
+      subtitle="Every network status update ever posted, newest first. Removed notices stay listed here. Edited messages show their latest wording."
       actions={
         <Link className="btn btn-outline-secondary" href="/admin/content/network-status">
           Post or manage updates
