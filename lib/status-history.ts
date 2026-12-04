@@ -6,27 +6,80 @@
  * every function is given what it needs.
  *
  * ASSUMPTIONS:
- * 1. A "day" is a calendar day in ONE zone, HISTORY_DAY_ZONE (UTC for now). Every
+ * 1. A "day" is a calendar day in ONE zone: the site timezone (the admin setting
+ *    `statusTimezone`, read through historySettings), UTC until it is set. Every
  *    day key in the system comes from dayKeyOf, and every month range from
- *    monthRange, so a later site time-zone setting replaces the zone in one place.
+ *    monthRange (which is built on dayKeyOf), so there is one rule for days.
  * 2. Staff notice times are real instants (ISO). Feed incident times are zone-less
- *    wall-clock text; their order uses `endedUtc`, the same text read as UTC
- *    (lib/status-feed-incidents.ts), so ordering between the two kinds is
- *    approximate, exactly as on the status page today.
+ *    wall-clock text; they keep the date on their own clock, and their order uses
+ *    `endedUtc`, the same text read as UTC (lib/status-feed-incidents.ts). A
+ *    notice is ordered by its clock time in the site timezone, so the two kinds
+ *    line up when the feed's clock is the site timezone. On UTC this is exactly
+ *    the order the status page has always had.
  *
  * INVARIANTS:
- * 1. Rows come out newest first. Rows with the same instant keep a fixed order
- *    (staff notices before feed incidents, then the order they were given in),
- *    so a row can never jump between pages from one request to the next.
+ * 1. Rows come out newest day first, and newest first inside a day, with a group
+ *    of short interruptions last in its day. Rows with the same time keep a fixed
+ *    order (staff notices before feed incidents, then the order they were given
+ *    in), so a row can never jump between pages from one request to the next.
  * 2. A page number is always clamped to 1..pages; an empty list has one empty page.
+ * 3. A staff notice is never part of a group. A group is one row and is never
+ *    split across pages.
+ * 4. With the roll-up off and the timezone on UTC the rows are exactly those of
+ *    the release before either setting existed.
  *
  * FAILURE MODES:
  * - An unreadable time → that row is left out (it cannot be placed on a day).
  * - A page size below 1 → treated as 1.
+ * - A timezone this runtime does not know, or a limit that is not allowed → UTC,
+ *   and nothing rolled up (today's behaviour), never an error.
  */
 
-/** The zone that decides which calendar day an instant falls on. The ONE place to change for a site time zone. */
+import { serviceKey } from "@/lib/status-notices";
+import { isSupportedTimezone } from "@/lib/telegram/time";
+
+/** The zone days are counted in until the site timezone is set. */
 export const HISTORY_DAY_ZONE = "UTC";
+
+// ── Settings: the roll-up of short interruptions and the site timezone ──────
+
+/** The limits an admin can pick: an automatic incident shorter than this is a short interruption. */
+export const BLIP_MINUTES = [2, 5, 10, 15] as const;
+export type BlipMinutes = (typeof BLIP_MINUTES)[number];
+export const DEFAULT_BLIP_MINUTES: BlipMinutes = 5;
+
+export interface BlipRule { enabled: boolean; minutes: BlipMinutes }
+
+/** Nothing rolled up: every feed incident is its own row. */
+export const NO_ROLLUP: BlipRule = { enabled: false, minutes: DEFAULT_BLIP_MINUTES };
+
+export function isBlipMinutes(value: unknown): value is BlipMinutes {
+  return typeof value === "number" && (BLIP_MINUTES as readonly number[]).includes(value);
+}
+
+/** The site timezone from whatever was saved or sent: an IANA name this runtime knows, otherwise UTC. */
+export function historyTimezone(value: unknown): string {
+  return isSupportedTimezone(value) ? value : HISTORY_DAY_ZONE;
+}
+
+export interface HistorySettings { rule: BlipRule; timezone: string }
+
+/**
+ * The history settings of the navbar config (`statusBlipRollup`,
+ * `statusBlipMinutes`, `statusTimezone`), read the same way everywhere. A value
+ * that is missing or wrong gives the behaviour from before the settings
+ * existed: roll-up off, UTC.
+ */
+export function historySettings(config: unknown): HistorySettings {
+  const saved = (typeof config === "object" && config !== null ? config : {}) as Record<string, unknown>;
+  return {
+    rule: {
+      enabled: saved.statusBlipRollup === true,
+      minutes: isBlipMinutes(saved.statusBlipMinutes) ? saved.statusBlipMinutes : DEFAULT_BLIP_MINUTES,
+    },
+    timezone: historyTimezone(saved.statusTimezone),
+  };
+}
 
 export const PUBLIC_HISTORY_PAGE_SIZE = 10;
 export const ADMIN_HISTORY_PAGE_SIZE = 20;
@@ -40,7 +93,12 @@ const partsFormatters = new Map<string, Intl.DateTimeFormat>();
 function partsFormatter(zone: string): Intl.DateTimeFormat {
   let formatter = partsFormatters.get(zone);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-GB", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+    try {
+      formatter = new Intl.DateTimeFormat("en-GB", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+    } catch {
+      // A zone this runtime does not know is read as UTC (and not remembered under its own name).
+      return partsFormatter(HISTORY_DAY_ZONE);
+    }
     partsFormatters.set(zone, formatter);
   }
   return formatter;
@@ -50,7 +108,7 @@ function toMs(at: string | number | Date): number {
   return at instanceof Date ? at.getTime() : typeof at === "number" ? at : Date.parse(at);
 }
 
-/** The calendar day ("YYYY-MM-DD") an instant falls on in the history zone. "" when the instant cannot be read. */
+/** The calendar day ("YYYY-MM-DD") an instant falls on in `zone` (UTC when not given or not known). "" when the instant cannot be read. */
 export function dayKeyOf(at: string | number | Date, zone: string = HISTORY_DAY_ZONE): string {
   const ms = toMs(at);
   if (Number.isNaN(ms)) return "";
@@ -86,16 +144,43 @@ export function dayLabel(day: string, today: string): string {
 
 export const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+const HOUR_MS = 60 * 60 * 1000;
+
 /**
- * The instants a month ("YYYY-MM") covers in the history zone: from `from`
- * (inclusive) to `to` (exclusive). Null when the key is not a month.
- * UTC for now, like dayKeyOf (see HISTORY_DAY_ZONE).
+ * The first instant of a calendar day in `zone`, given the UTC midnight of that
+ * date: the earliest instant dayKeyOf puts on that day or later.
+ *
+ * ASSUMPTIONS: no zone is more than 14 hours ahead of UTC or 12 behind, so the
+ * instant lies within 15 hours before and 13 hours after the UTC midnight; and
+ * a zone's calendar date never goes backwards as time passes.
+ * Found by halving that span with dayKeyOf itself, so it cannot disagree with
+ * the day keys, and it is right on a day whose midnight is skipped by a clock
+ * change (the day then starts at 01:00).
  */
-export function monthRange(month: string): { from: Date; to: Date } | null {
+function dayStartMs(utcMidnight: number, zone: string): number {
+  if (zone === HISTORY_DAY_ZONE) return utcMidnight;
+  const wanted = new Date(utcMidnight).toISOString().slice(0, 10);
+  let before = utcMidnight - 15 * HOUR_MS;
+  let onOrAfter = utcMidnight + 13 * HOUR_MS;
+  while (onOrAfter - before > 1) {
+    const middle = before + Math.floor((onOrAfter - before) / 2);
+    if (dayKeyOf(middle, zone) >= wanted) onOrAfter = middle;
+    else before = middle;
+  }
+  return onOrAfter;
+}
+
+/**
+ * The instants a month ("YYYY-MM") covers in `zone` (UTC when not given or not
+ * known): from `from` (inclusive) to `to` (exclusive), each the first instant of
+ * the first day of a month there. Null when the key is not a month.
+ */
+export function monthRange(month: string, zone: string = HISTORY_DAY_ZONE): { from: Date; to: Date } | null {
   if (!MONTH_KEY.test(month)) return null;
   const year = Number(month.slice(0, 4));
   const index = Number(month.slice(5, 7)) - 1;
-  return { from: new Date(Date.UTC(year, index, 1)), to: new Date(Date.UTC(year, index + 1, 1)) };
+  const site = historyTimezone(zone);
+  return { from: new Date(dayStartMs(Date.UTC(year, index, 1), site)), to: new Date(dayStartMs(Date.UTC(year, index + 1, 1), site)) };
 }
 
 /** "December 2026" for "2026-12"; the key itself when it is not a month. */
@@ -118,55 +203,130 @@ export interface FeedIncidentRef {
   /** `endedAt` read as UTC (ISO, or a Date): used for ordering and the day only. */
   endedUtc: string | Date;
   seconds: number;
+  /** The date it started on its own clock ("YYYY-MM-DD", the stored `dayKey`). Read from `startedAt` when not given. */
+  startDay?: string;
 }
 
+/** One short interruption inside a group. */
+export interface BlipItem { id: string; startedAt: string; endedAt: string; seconds: number }
+
 interface RowBase {
-  /** Unique within the list: "notice-<id>" / "incident-<id>". */
+  /** Unique within the list: "notice-<id>" / "incident-<id>" / "blips-<day>|<service key>". */
   key: string;
   /** The instant the row is ordered by (ISO). */
   at: string;
-  /** The calendar day it is listed under (dayKeyOf(at)). */
+  /** The calendar day it is listed under. */
   day: string;
 }
 
 export type ResolvedRow =
   | (RowBase & { type: "notice"; id: string })
-  | (RowBase & { type: "incident"; id: string; service: string; startedAt: string; endedAt: string; seconds: number });
+  | (RowBase & { type: "incident"; id: string; service: string; startedAt: string; endedAt: string; seconds: number })
+  /** The short interruptions of one service on one day, newest first. `at` is the end of the newest. */
+  | (RowBase & { type: "blips"; service: string; limitMinutes: BlipMinutes; items: BlipItem[] });
+
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * The clock time in `zone` at an instant, as the UTC instant that reads the
+ * same (the form feed times are kept in). Only for ordering rows; UTC is itself.
+ */
+function wallClockMs(ms: number, zone: string): number {
+  if (zone === HISTORY_DAY_ZONE) return ms;
+  let formatter = wallFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    wallFormatters.set(zone, formatter);
+  }
+  const parts: Record<string, number> = {};
+  for (const part of formatter.formatToParts(new Date(ms))) if (part.type !== "literal") parts[part.type] = Number(part.value);
+  const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return Number.isNaN(wall) ? ms : wall + (((ms % 1000) + 1000) % 1000);
+}
+
+/** The date a feed incident started, on its own clock. */
+function startDayOf(incident: FeedIncidentRef, endedMs: number): string {
+  if (incident.startDay !== undefined && DAY_KEY.test(incident.startDay)) return incident.startDay;
+  const fromText = incident.startedAt.slice(0, 10);
+  return DAY_KEY.test(fromText) ? fromText : dayKeyOf(endedMs - incident.seconds * 1000);
+}
 
 /**
  * One list of everything that has ended: resolved staff notices and the feed's
- * ended incidents, newest first (see INVARIANT 1 for equal times).
+ * ended incidents, newest first (see INVARIANT 1).
  *
- * Every feed incident is its own row. Grouping short ones per service and day is
- * a later release: it will add a row type here, which is why the rows are a
- * tagged union and readers must ignore a type they do not know.
+ * With `rule.enabled`, a feed incident shorter than `rule.minutes` is a short
+ * interruption: those of one service that started on one day become a single
+ * "blips" row, listed last in that day. Readers must ignore a row type they do
+ * not know.
+ *
+ * ASSUMPTIONS:
+ * 1. Every feed incident given has ended (the table only holds ended ones), and
+ *    `seconds` is its length. The limit is compared in seconds, never in the
+ *    rounded minutes a card shows: 299 s is under 5 minutes, 300 s is not.
+ * 2. A staff notice's day is its end in the site timezone. A feed incident keeps
+ *    the date on its own clock: its end date as a row, its START date in a group
+ *    (so one that spans midnight is counted on the day it began).
+ *
+ * FAILURE MODES:
+ * - A length that is not a number, or negative → not a short interruption; the
+ *   incident stays a row of its own.
+ * - A limit outside 2/5/10/15, or an unknown timezone → nothing rolled up / UTC.
  */
 export function buildResolvedRows(
   notices: readonly EndedNoticeRef[],
   incidents: readonly FeedIncidentRef[],
-  zone: string = HISTORY_DAY_ZONE,
+  rule: BlipRule = NO_ROLLUP,
+  timezone: string = HISTORY_DAY_ZONE,
 ): ResolvedRow[] {
-  type Sortable = { row: ResolvedRow; ms: number; rank: number; index: number };
+  // `ms` orders rows inside a day; `last` is 1 for a group, which closes its day.
+  type Sortable = { row: ResolvedRow; ms: number; last: 0 | 1; rank: number; index: number };
+  const zone = historyTimezone(timezone);
+  const limitSeconds = rule.enabled && isBlipMinutes(rule.minutes) ? rule.minutes * 60 : null;
   const items: Sortable[] = [];
   notices.forEach((notice, index) => {
     const ms = Date.parse(notice.endedAt);
     if (Number.isNaN(ms)) return;
     const at = new Date(ms).toISOString();
-    items.push({ ms, rank: 0, index, row: { type: "notice", key: `notice-${notice.id}`, id: notice.id, at, day: dayKeyOf(ms, zone) } });
+    items.push({ ms: wallClockMs(ms, zone), last: 0, rank: 0, index, row: { type: "notice", key: `notice-${notice.id}`, id: notice.id, at, day: dayKeyOf(ms, zone) } });
   });
+
+  type Blip = { ms: number; index: number; service: string; item: BlipItem };
+  const groups = new Map<string, { day: string; blips: Blip[] }>();
   incidents.forEach((incident, index) => {
     const ms = toMs(incident.endedUtc);
     if (Number.isNaN(ms)) return;
+    const { id, service, startedAt, endedAt, seconds } = incident;
+    if (limitSeconds !== null && Number.isFinite(seconds) && seconds >= 0 && seconds < limitSeconds) {
+      const day = startDayOf(incident, ms);
+      const key = `${day}|${serviceKey(service)}`;
+      const group = groups.get(key) ?? { day, blips: [] };
+      group.blips.push({ ms, index, service, item: { id, startedAt, endedAt, seconds } });
+      groups.set(key, group);
+      return;
+    }
     items.push({
-      ms, rank: 1, index,
-      row: {
-        type: "incident", key: `incident-${incident.id}`, id: incident.id, service: incident.service,
-        startedAt: incident.startedAt, endedAt: incident.endedAt, seconds: incident.seconds,
-        at: new Date(ms).toISOString(), day: dayKeyOf(ms, zone),
-      },
+      ms, last: 0, rank: 1, index,
+      row: { type: "incident", key: `incident-${id}`, id, service, startedAt, endedAt, seconds, at: new Date(ms).toISOString(), day: dayKeyOf(ms) },
     });
   });
-  return items.sort((a, b) => b.ms - a.ms || a.rank - b.rank || a.index - b.index).map((item) => item.row);
+  for (const [key, group] of groups) {
+    const blips = [...group.blips].sort((a, b) => b.ms - a.ms || a.index - b.index);
+    const newest = blips[0];
+    items.push({
+      ms: newest.ms, last: 1, rank: 2, index: Math.min(...blips.map((blip) => blip.index)),
+      row: {
+        type: "blips", key: `blips-${key}`, service: newest.service, limitMinutes: rule.minutes,
+        items: blips.map((blip) => blip.item), at: new Date(newest.ms).toISOString(), day: group.day,
+      },
+    });
+  }
+  const byDay = (a: string, b: string) => (a === b ? 0 : a < b ? 1 : -1);
+  return items
+    .sort((a, b) => byDay(a.row.day, b.row.day) || a.last - b.last || b.ms - a.ms || a.rank - b.rank || a.index - b.index)
+    .map((item) => item.row);
 }
 
 // ── Paging and day groups ───────────────────────────────────────────────────
