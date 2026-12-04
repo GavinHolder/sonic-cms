@@ -87,6 +87,12 @@ export interface NavbarConfig {
    */
   statusExtraServices?: string[];
   /**
+   * How many days visitors see a resolved notice for on the public status page
+   * (1 to 365, default 30; see publicHistoryDays in lib/status-notices.ts).
+   * Only what visitors are sent: the admin Update history keeps everything.
+   */
+  statusPublicHistoryDays?: number;
+  /**
    * Website notices: a site-wide notice on public pages (rules in lib/site-notices.ts).
    * Each kind has its own switch, all off by default. Only ever shown while
    * statusEnabled is also true.
@@ -121,6 +127,7 @@ export const defaultNavbarConfig: NavbarConfig = {
   statusStyle: "tag",
   statusFeedUrl: "",
   statusExtraServices: [],
+  statusPublicHistoryDays: 30,
   noticeShowOutages: false,
   noticeShowMaintenanceInProgress: false,
   noticeShowMaintenanceUpcoming: false,

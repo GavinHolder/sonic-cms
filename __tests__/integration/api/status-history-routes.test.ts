@@ -75,6 +75,31 @@ describe('GET /api/public/network-status/resolved', () => {
     for (const secret of ['sam-the-author', 'author', 'user:7', 'removed', 'deleted']) expect(sent).not.toContain(secret)
   })
 
+  it('uses the admin setting for the cut-off and says which window it used', async () => {
+    await resolved('d2', 2 * DAY)
+    await resolved('d10', 10 * DAY)
+    await resolved('d40', 40 * DAY)
+    const ids = async () => {
+      const body = await (await resolvedGET(req(URL_))).json()
+      return [body.windowDays, body.days.flatMap((d: { rows: Array<{ notice: { id: string } }> }) => d.rows.map((r) => r.notice.id))]
+    }
+    config.value = { statusEnabled: true, statusPublicHistoryDays: 7 }
+    expect(await ids()).toEqual([7, ['d2']])
+    config.value = { statusEnabled: true, statusPublicHistoryDays: 60 }
+    expect(await ids()).toEqual([60, ['d2', 'd10', 'd40']])
+    // A settings file edited by hand cannot open the whole record to visitors, or break the page.
+    config.value = { statusEnabled: true, statusPublicHistoryDays: 999999 }
+    expect((await ids())[0]).toBe(365)
+    for (const bad of [0, -3]) {
+      config.value = { statusEnabled: true, statusPublicHistoryDays: bad }
+      expect((await ids())[0]).toBe(1)
+    }
+    for (const bad of ['lots', null, NaN]) {
+      config.value = { statusEnabled: true, statusPublicHistoryDays: bad }
+      expect(await ids()).toEqual([30, ['d2', 'd10']])
+    }
+  })
+
   it('pages by 10 and clamps a page past the end', async () => {
     for (let i = 0; i < 23; i++) await resolved(`n${i}`, (i + 1) * HOUR)
     const second = await (await resolvedGET(req(`${URL_}?page=2`))).json()

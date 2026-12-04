@@ -3,8 +3,9 @@
  * "Resolved" list, one page at a time.
  *
  * Public, no auth. Staff notices that have ended and incidents the monitoring
- * feed reported, from the LAST 30 DAYS only, newest first, grouped by day, 10 a
- * page. Older records stay in the database (and in the admin history); they are
+ * feed reported, from the last N days only (the admin setting
+ * `statusPublicHistoryDays`, 1 to 365, default 30; sent back as `windowDays`),
+ * newest first, grouped by day, 10 a page. Older records stay in the database (and in the admin history); they are
  * simply not sent to visitors.
  *
  * - Never includes a removed notice, an author, or anything outside the
@@ -22,6 +23,7 @@ import { STATUS_CACHE_SECONDS } from "@/lib/network-status-fetch";
 import { emptyResolvedPage } from "@/lib/status-history-public";
 import { publicResolvedQuerySchema, readHistoryQuery } from "@/lib/status-history-schemas";
 import { readResolvedPage } from "@/lib/status-history-server";
+import { publicHistoryDays } from "@/lib/status-notices";
 
 export const dynamic = "force-dynamic";
 
@@ -32,10 +34,11 @@ export async function GET(request: NextRequest) {
   if (!query.ok) return errorResponse("VALIDATION_ERROR", query.message, 400, query.field);
   try {
     const config = await readNavbarConfig();
+    const days = publicHistoryDays(config.statusPublicHistoryDays);
     if (config.statusEnabled !== true) {
-      return NextResponse.json(emptyResolvedPage(new Date().toISOString()), { headers: NO_STORE });
+      return NextResponse.json(emptyResolvedPage(new Date().toISOString(), false, days), { headers: NO_STORE });
     }
-    const page = await readResolvedPage(query.data);
+    const page = await readResolvedPage({ ...query.data, days });
     return NextResponse.json(page, {
       headers: page.unavailable ? NO_STORE : { "Cache-Control": `public, max-age=${STATUS_CACHE_SECONDS}` },
     });

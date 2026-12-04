@@ -7,8 +7,8 @@
  * functions in lib/status-history.ts. Server only.
  *
  * INVARIANTS:
- * 1. Nothing here deletes or hides a stored record. The public list is a 30-day
- *    VIEW; the admin list shows everything ever posted, removed notices included.
+ * 1. Nothing here deletes or hides a stored record. The public list is a VIEW of
+ *    the last N days (admin setting, 30 by default); the admin list shows everything ever posted, removed notices included.
  * 2. The public list never contains a removed (soft-deleted) notice, an author,
  *    or anything outside the visitor-safe shape (toPublicNotices).
  * 3. The admin list is paged by the database (count + LIMIT/OFFSET); the notices
@@ -43,6 +43,7 @@ import { prisma } from "@/lib/prisma";
 import {
   NOTICE_CATEGORIES,
   PUBLIC_RESOLVED_DAYS,
+  publicHistoryDays,
   emptyNoticePlaces,
   isGeneralNotice,
   noticeEndedAt,
@@ -128,11 +129,11 @@ const isCategory = (value: string): value is NoticeCategory => (NOTICE_CATEGORIE
  * The refs of everything that may have ended inside the window: a superset,
  * narrowed exactly by resolvedRefs with the same rule the status page uses.
  */
-async function loadResolvedWindow(nowMs: number): Promise<ResolvedWindow> {
+async function loadResolvedWindow(nowMs: number, days: number): Promise<ResolvedWindow> {
   const state = historyState();
   const writes = noticeState().writes;
   // One day of slack, so a window kept for 30 s (and a feed in another zone) never misses a row at the edge.
-  const fromMs = nowMs - (PUBLIC_RESOLVED_DAYS + 1) * DAY_MS;
+  const fromMs = nowMs - (days + 1) * DAY_MS;
   const kept = state.window;
   if (kept && kept.writes === writes && Date.now() - kept.at < RESOLVED_WINDOW_CACHE_MS && Math.abs(kept.fromMs - fromMs) < 60 * 60 * 1000) {
     return kept;
@@ -188,9 +189,9 @@ async function loadResolvedWindow(nowMs: number): Promise<ResolvedWindow> {
   return window;
 }
 
-/** The window narrowed to what has really ended in the last 30 days, for one service filter. */
-function resolvedRefs(window: ResolvedWindow, nowIso: string, service: string | null): { notices: EndedNoticeRef[]; incidents: FeedIncidentRef[] } {
-  const cutoff = Date.parse(nowIso) - PUBLIC_RESOLVED_DAYS * DAY_MS;
+/** The window narrowed to what has really ended in the last `days` days, for one service filter. */
+function resolvedRefs(window: ResolvedWindow, nowIso: string, service: string | null, days: number): { notices: EndedNoticeRef[]; incidents: FeedIncidentRef[] } {
+  const cutoff = Date.parse(nowIso) - days * DAY_MS;
   const key = service === null ? null : serviceKey(service);
   const notices = window.notices.flatMap((notice) => {
     if (key !== null && !notice.general && !notice.serviceKeys.includes(key)) return [];
@@ -201,9 +202,9 @@ function resolvedRefs(window: ResolvedWindow, nowIso: string, service: string | 
   return { notices, incidents };
 }
 
-async function resolvedPage(page: number, service: string | null, now: Date): Promise<PublicResolvedPage> {
+async function resolvedPage(page: number, service: string | null, now: Date, days: number): Promise<PublicResolvedPage> {
   const nowIso = now.toISOString();
-  const refs = resolvedRefs(await loadResolvedWindow(now.getTime()), nowIso, service);
+  const refs = resolvedRefs(await loadResolvedWindow(now.getTime(), days), nowIso, service, days);
   const paged = pageByDay(buildResolvedRows(refs.notices, refs.incidents), page, PUBLIC_HISTORY_PAGE_SIZE);
 
   // Only the notices on this page are read in full, and read fresh: one removed or
@@ -211,12 +212,12 @@ async function resolvedPage(page: number, service: string | null, now: Date): Pr
   const ids = paged.days.flatMap((day) => day.rows.flatMap((row) => (row.type === "notice" ? [row.id] : [])));
   const stored = ids.length === 0 ? [] : await prisma.statusNotice.findMany({ where: { id: { in: ids }, deletedAt: null }, include: { entries: true } });
   const visible = new Map(
-    toPublicNotices(noticesFromRows(stored), nowIso)
+    toPublicNotices(noticesFromRows(stored), nowIso, days)
       .filter((notice) => noticeEndedAt(notice, nowIso) !== null)
       .map((notice) => [notice.id, notice]),
   );
 
-  const days: DayGroup<PublicResolvedRow>[] = paged.days
+  const dayGroups: DayGroup<PublicResolvedRow>[] = paged.days
     .map((day) => ({
       day: day.day,
       rows: day.rows.flatMap((row): PublicResolvedRow[] => {
@@ -226,27 +227,30 @@ async function resolvedPage(page: number, service: string | null, now: Date): Pr
       }),
     }))
     .filter((day) => day.rows.length > 0);
-  return { page: paged.page, pages: paged.pages, total: paged.total, perPage: paged.perPage, windowDays: PUBLIC_RESOLVED_DAYS, generatedAt: nowIso, days };
+  return { page: paged.page, pages: paged.pages, total: paged.total, perPage: paged.perPage, windowDays: days, generatedAt: nowIso, days: dayGroups };
 }
 
 /**
  * One page of the public "Resolved" list: staff notices that have ended and the
- * feed's ended incidents from the last 30 days, newest first, grouped by day.
+ * feed's ended incidents from the last `days` days (the admin setting; 30 when
+ * not given), newest first, grouped by day.
  * Never throws; see FAILURE MODES.
  *
  * ASSUMPTIONS: `page` is a whole number (it is clamped to the pages there are);
  * `service` is a cleaned service name or null. Neither is trusted beyond that:
  * the name is only ever compared, never put into a query.
  */
-export async function readResolvedPage(input: { page: number; service: string | null; now?: Date }): Promise<PublicResolvedPage> {
+export async function readResolvedPage(input: { page: number; service: string | null; days?: number; now?: Date }): Promise<PublicResolvedPage> {
   const now = input.now ?? new Date();
+  // The admin setting, read again here so no caller can widen it past 365 days.
+  const days = publicHistoryDays(input.days ?? PUBLIC_RESOLVED_DAYS);
   const FAILED = Symbol("failed");
-  const work = resolvedPage(input.page, input.service, now).catch((error: unknown) => {
+  const work = resolvedPage(input.page, input.service, now, days).catch((error: unknown) => {
     logFailure("The resolved history could not be read", error);
     return FAILED;
   });
   const result = await settleWithin(work, HISTORY_READ_TIMEOUT_MS, FAILED);
-  return typeof result === "symbol" ? emptyResolvedPage(now.toISOString(), true) : result;
+  return typeof result === "symbol" ? emptyResolvedPage(now.toISOString(), true, days) : result;
 }
 
 // ── Admin: everything ever posted ───────────────────────────────────────────

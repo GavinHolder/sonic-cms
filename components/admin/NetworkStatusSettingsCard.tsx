@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { NavbarConfig } from "@/lib/navbar-config";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
 import { NETWORK_STATUS_PAGE_PATH, normaliseExtraServices, validateStatusFeedUrl, type StatusButtonStyle } from "@/lib/network-status";
+import { MAX_PUBLIC_RESOLVED_DAYS, MIN_PUBLIC_RESOLVED_DAYS, publicHistoryDays } from "@/lib/status-notices";
 
 interface NetworkStatusSettingsCardProps {
   config: NavbarConfig;
@@ -40,6 +41,20 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
 
   // Kept as typed text so line breaks and commas survive while editing; the saved value is the cleaned list.
   const [extraServicesText, setExtraServicesText] = useState(() => (config.statusExtraServices ?? []).join(String.fromCharCode(10)));
+
+  // Kept as typed text so a half-typed number is not rewritten under the cursor; only a valid value reaches the config.
+  const savedHistoryDays = publicHistoryDays(config.statusPublicHistoryDays);
+  const [historyDaysText, setHistoryDaysText] = useState(() => String(savedHistoryDays));
+  // The config can arrive (or be reloaded) after this card is first drawn: show the saved value then.
+  const [seenHistoryDays, setSeenHistoryDays] = useState(savedHistoryDays);
+  if (savedHistoryDays !== seenHistoryDays) {
+    setSeenHistoryDays(savedHistoryDays);
+    setHistoryDaysText(String(savedHistoryDays));
+  }
+  const historyDaysValid =
+    /^[0-9]{1,3}$/.test(historyDaysText.trim()) &&
+    Number(historyDaysText) >= MIN_PUBLIC_RESOLVED_DAYS &&
+    Number(historyDaysText) <= MAX_PUBLIC_RESOLVED_DAYS;
 
   const canEditFeed = role === "SUPER_ADMIN";
   const enabled = config.statusEnabled ?? false;
@@ -142,8 +157,48 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
             </div>
           </div>
 
+          <div className="mb-3">
+            <label className="form-label small fw-semibold" htmlFor="statusPublicHistoryDays">
+              Show resolved notices to visitors for
+            </label>
+            <div className="input-group" style={{ maxWidth: "12rem" }}>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={MIN_PUBLIC_RESOLVED_DAYS}
+                max={MAX_PUBLIC_RESOLVED_DAYS}
+                step={1}
+                className={`form-control ${historyDaysValid ? "" : "is-invalid"}`}
+                id="statusPublicHistoryDays"
+                value={historyDaysText}
+                aria-invalid={!historyDaysValid}
+                aria-describedby={`statusPublicHistoryDaysHelp${historyDaysValid ? "" : " statusPublicHistoryDaysError"}`}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setHistoryDaysText(text);
+                  const days = Number(text);
+                  if (/^[0-9]{1,3}$/.test(text.trim()) && days >= MIN_PUBLIC_RESOLVED_DAYS && days <= MAX_PUBLIC_RESOLVED_DAYS) {
+                    setField("statusPublicHistoryDays", days);
+                  }
+                }}
+              />
+              <span className="input-group-text">days</span>
+            </div>
+            {!historyDaysValid && (
+              <div id="statusPublicHistoryDaysError" className="invalid-feedback d-block" role="alert">
+                Enter a whole number from {MIN_PUBLIC_RESOLVED_DAYS} to {MAX_PUBLIC_RESOLVED_DAYS}. Until then the last valid value
+                ({savedHistoryDays}) is kept.
+              </div>
+            )}
+            <div id="statusPublicHistoryDaysHelp" className="form-text">
+              Older notices are hidden from the public status page only. They always stay in Update history.
+            </div>
+          </div>
+
           <p className="small mb-3">
             <Link href="/admin/content/network-status">Write status updates for visitors</Link>
+            <span aria-hidden="true"> · </span>
+            <Link href="/admin/content/network-status/history">Update history</Link>
           </p>
 
           <p className="text-muted small mb-1" style={{ lineHeight: 1.6 }}>

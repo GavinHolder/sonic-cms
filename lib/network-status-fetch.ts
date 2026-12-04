@@ -13,7 +13,7 @@ import { isBlockedIp } from "@/lib/safe-webhook";
 import { readNavbarConfig } from "@/lib/navbar-config-server";
 import { readStatusNotices } from "@/lib/status-notices-server";
 import { persistFeedIncidents } from "@/lib/status-feed-incidents";
-import { toPublicNotices } from "@/lib/status-notices";
+import { publicHistoryDays, toPublicNotices } from "@/lib/status-notices";
 import { buildBanner, readSiteNoticeSettings } from "@/lib/site-notices";
 import {
   isPrivateAddress,
@@ -150,7 +150,7 @@ export async function getNetworkStatus(options: { detail?: boolean } = {}): Prom
   const now = new Date().toISOString();
   const noticeSettings = readSiteNoticeSettings(config);
   const full: NetworkStatus = {
-    ...mergeNoticesIntoStatus(feed, toPublicNotices(notices, now), now, config.statusExtraServices ?? []),
+    ...mergeNoticesIntoStatus(feed, toPublicNotices(notices, now, publicHistoryDays(config.statusPublicHistoryDays)), now, config.statusExtraServices ?? []),
     // Site-wide website notices: filtered here by the admin's switches, so a kind
     // that is switched off is never sent. Part of the slim answer too, so the
     // notice shares the navbar button's poll.

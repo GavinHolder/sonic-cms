@@ -108,6 +108,31 @@ describe('readResolvedPage — the public list', () => {
     expect(keysOf(await readResolvedPage({ page: 1, service: null, now: NOW }))).toEqual(['edge-in', 'feed:Core'])
   })
 
+  it('follows the admin setting: the cut-off is exactly N days, and the answer says which N', async () => {
+    await resolved('d1', DAY)
+    await resolved('d7', 7 * DAY)
+    await resolved('d7plus', 7 * DAY + 1)
+    await resolved('d90', 90 * DAY)
+    await feed('Core', 7 * DAY)
+    await feed('Voice', 8 * DAY)
+    const week = await readResolvedPage({ page: 1, service: null, days: 7, now: NOW })
+    expect(keysOf(week)).toEqual(['d1', 'd7', 'feed:Core'])
+    expect(week.windowDays).toBe(7)
+    // A different window is never answered from the refs kept for another one.
+    const quarter = await readResolvedPage({ page: 1, service: null, days: 90, now: NOW })
+    expect(keysOf(quarter)).toEqual(['d1', 'd7', 'feed:Core', 'd7plus', 'feed:Voice', 'd90'])
+    expect(quarter.windowDays).toBe(90)
+    expect(keysOf(await readResolvedPage({ page: 1, service: null, days: 1, now: NOW }))).toEqual(['d1'])
+  })
+
+  it('never trusts the window it is given: out of range is brought back, nonsense is 30', async () => {
+    await resolved('d400', 400 * DAY)
+    await resolved('d30', 30 * DAY)
+    expect(await readResolvedPage({ page: 1, service: null, days: 100000, now: NOW })).toMatchObject({ windowDays: 365, total: 1 })
+    expect(await readResolvedPage({ page: 1, service: null, days: 0, now: NOW })).toMatchObject({ windowDays: 1, total: 0 })
+    expect(await readResolvedPage({ page: 1, service: null, days: NaN, now: NOW })).toMatchObject({ windowDays: 30, total: 1 })
+  })
+
   it('never lists a removed notice, an open notice, or one that was reopened', async () => {
     await resolved('gone', DAY, { deletedAt: ago(1000), deletedBy: 'user:7' })
     await put('open', {})

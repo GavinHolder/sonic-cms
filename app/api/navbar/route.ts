@@ -13,6 +13,7 @@ import { hasRole } from "@/lib/auth";
 import { type NavbarConfig } from "@/lib/navbar-config";
 import { readNavbarConfig as readConfig, writeNavbarConfig as writeConfig } from "@/lib/navbar-config-server";
 import { isStatusButtonStyle, normaliseExtraServices, validateStatusFeedUrl } from "@/lib/network-status";
+import { publicHistoryDays } from "@/lib/status-notices";
 import { SITE_NOTICE_SWITCH_KEYS, isSiteNoticeStyle } from "@/lib/site-notices";
 
 /**
@@ -118,6 +119,9 @@ export async function PATCH(request: NextRequest) {
       ...(isStatusButtonStyle(body.statusStyle) && { statusStyle: body.statusStyle }),
       ...(body.statusExtraServices !== undefined && {
         statusExtraServices: normaliseExtraServices(body.statusExtraServices),
+      }),
+      ...(body.statusPublicHistoryDays !== undefined && {
+        statusPublicHistoryDays: publicHistoryDays(body.statusPublicHistoryDays),
       }),
       ...Object.fromEntries(SITE_NOTICE_SWITCH_KEYS.filter((key) => body[key] !== undefined).map((key) => [key, body[key] === true])),
       ...(isSiteNoticeStyle(body.noticeStyle) && { noticeStyle: body.noticeStyle }),

@@ -19,7 +19,7 @@ import {
   unknownStatus,
   type StatusCard,
 } from "@/lib/network-status";
-import { PUBLIC_RESOLVED_DAYS, sanitisePublicNotices, type PublicNotice } from "@/lib/status-notices";
+import { PUBLIC_RESOLVED_DAYS, publicHistoryDays, sanitisePublicNotices, type PublicNotice } from "@/lib/status-notices";
 import { PUBLIC_HISTORY_PAGE_SIZE, pageInfo, type DayGroup, type PageInfo } from "@/lib/status-history";
 
 export const RESOLVED_API_PATH = "/api/public/network-status/resolved";
@@ -29,7 +29,7 @@ export type PublicResolvedRow =
   | { type: "incident"; id: string; service: string; startedAt: string; endedAt: string };
 
 export interface PublicResolvedPage extends PageInfo {
-  /** How many days back the list goes. */
+  /** How many days back the list goes (the admin setting, 1 to 365). */
   windowDays: number;
   /** ISO time the page was worked out: the "now" every card on it is built with. */
   generatedAt: string;
@@ -39,10 +39,10 @@ export interface PublicResolvedPage extends PageInfo {
 }
 
 /** A page with nothing on it (history switched off, nothing resolved, or unreadable). */
-export function emptyResolvedPage(generatedAt: string, unavailable = false): PublicResolvedPage {
+export function emptyResolvedPage(generatedAt: string, unavailable = false, windowDays: number = PUBLIC_RESOLVED_DAYS): PublicResolvedPage {
   return {
     ...pageInfo(0, 1, PUBLIC_HISTORY_PAGE_SIZE),
-    windowDays: PUBLIC_RESOLVED_DAYS,
+    windowDays: publicHistoryDays(windowDays),
     generatedAt,
     ...(unavailable ? { unavailable: true as const } : {}),
     days: [],
@@ -94,7 +94,7 @@ export function parseResolvedPage(raw: unknown): PublicResolvedPage | null {
     ...info,
     // The server has already clamped the page; keep its page count even when rows were left out here.
     pages: Math.max(info.pages, raw.pages as number, 1),
-    windowDays: typeof raw.windowDays === "number" && raw.windowDays > 0 ? raw.windowDays : PUBLIC_RESOLVED_DAYS,
+    windowDays: publicHistoryDays(raw.windowDays),
     generatedAt,
     ...(raw.unavailable === true ? { unavailable: true as const } : {}),
     days,

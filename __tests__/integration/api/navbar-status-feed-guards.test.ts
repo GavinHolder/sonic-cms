@@ -197,3 +197,23 @@ describe('PATCH /api/navbar — website notice settings', () => {
     expect(writeMock).not.toHaveBeenCalled()
   })
 })
+
+describe('PATCH /api/navbar — how long visitors see resolved notices', () => {
+  it('saves a whole number of days from 1 to 365', async () => {
+    const res = await PATCH(patch({ statusPublicHistoryDays: 14 }, UserRole.SUPER_ADMIN))
+    expect(res.status).toBe(200)
+    expect(written().statusPublicHistoryDays).toBe(14)
+  })
+
+  it.each([[0, 1], [-10, 1], [366, 365], [100000, 365], ['45', 45], [7.9, 7], ['a lot', 30], [null, 30]])('stores %j as %j', async (sent, saved) => {
+    await PATCH(patch({ statusPublicHistoryDays: sent }, UserRole.SUPER_ADMIN))
+    expect(written().statusPublicHistoryDays).toBe(saved)
+  })
+
+  it('leaves the saved value alone when the field is not sent, and defaults to 30', async () => {
+    readMock.mockResolvedValue({ ...stored(), statusPublicHistoryDays: 90 })
+    await PATCH(patch({ statusStyle: 'pill' }, UserRole.SUPER_ADMIN))
+    expect(written().statusPublicHistoryDays).toBe(90)
+    expect(defaultNavbarConfig.statusPublicHistoryDays).toBe(30)
+  })
+})

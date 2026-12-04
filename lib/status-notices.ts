@@ -82,6 +82,27 @@ export const MAX_NOTICE_PLACES = 20;
 export const MAX_PLACE_ID = 64;
 /** Ended notices stay on the public page for this long. */
 export const PUBLIC_RESOLVED_DAYS = 30;
+export const MIN_PUBLIC_RESOLVED_DAYS = 1;
+export const MAX_PUBLIC_RESOLVED_DAYS = 365;
+
+/**
+ * How many days visitors see an ended notice for (the admin setting
+ * `statusPublicHistoryDays`), from whatever was saved or sent: a whole number
+ * from 1 to 365. A number outside that is brought to the nearest end; anything
+ * that is not a number (missing, text, NaN) gives the default of 30.
+ * Used on write AND on read, so a hand-edited settings file cannot widen it.
+ * This only ever limits what visitors are sent: nothing is removed from the record.
+ */
+export function publicHistoryDays(value: unknown): number {
+  const number = typeof value === "number" ? value : typeof value === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(value) ? Number(value) : NaN;
+  if (!Number.isFinite(number)) return PUBLIC_RESOLVED_DAYS;
+  return Math.min(MAX_PUBLIC_RESOLVED_DAYS, Math.max(MIN_PUBLIC_RESOLVED_DAYS, Math.trunc(number)));
+}
+
+/** "1 day" / "30 days". */
+export function daysLabel(days: number): string {
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
 /** At most this many ended notices are sent to visitors (the most recently ended). */
 export const MAX_PUBLIC_RESOLVED = 50;
 /** Maintenance left uncleared this long after its planned end is shown as completed. */
@@ -710,10 +731,12 @@ export function noticeEndedAt(notice: Notice | PublicNotice, now: string | numbe
 
 /**
  * What visitors may see: every current notice, plus the MAX_PUBLIC_RESOLVED most
- * recently ended ones from the last 30 days. The stored order is kept.
+ * recently ended ones from the last `days` days (30 unless the admin setting
+ * says otherwise; a notice that ended exactly `days` days ago is still included).
+ * The stored order is kept.
  */
-export function toPublicNotices(notices: Notice[], now: string): PublicNotice[] {
-  const cutoff = Date.parse(now) - PUBLIC_RESOLVED_DAYS * 24 * 60 * 60 * 1000;
+export function toPublicNotices(notices: Notice[], now: string, days: number = PUBLIC_RESOLVED_DAYS): PublicNotice[] {
+  const cutoff = Date.parse(now) - publicHistoryDays(days) * 24 * 60 * 60 * 1000;
   const ended = notices
     .map((notice) => ({ notice, endedAt: noticeEndedAt(notice, now) }))
     .filter((item): item is { notice: Notice; endedAt: string } => item.endedAt !== null && Date.parse(item.endedAt) >= cutoff)
