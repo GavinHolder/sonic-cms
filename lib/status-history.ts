@@ -36,7 +36,7 @@
  */
 
 import { serviceKey } from "@/lib/status-notices";
-import { isSupportedTimezone } from "@/lib/telegram/time";
+import { asUtcMs, formatterFor, isSupportedTimezone, wallTimeAt } from "@/lib/timezone";
 
 /** The zone days are counted in until the site timezone is set. */
 export const HISTORY_DAY_ZONE = "UTC";
@@ -88,20 +88,13 @@ export const MAX_HISTORY_PAGE = 100_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const partsFormatters = new Map<string, Intl.DateTimeFormat>();
-
+/** The shared formatter for a zone's clock; a zone this runtime does not know is read as UTC. */
 function partsFormatter(zone: string): Intl.DateTimeFormat {
-  let formatter = partsFormatters.get(zone);
-  if (!formatter) {
-    try {
-      formatter = new Intl.DateTimeFormat("en-GB", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
-    } catch {
-      // A zone this runtime does not know is read as UTC (and not remembered under its own name).
-      return partsFormatter(HISTORY_DAY_ZONE);
-    }
-    partsFormatters.set(zone, formatter);
+  try {
+    return formatterFor(zone);
+  } catch {
+    return formatterFor(HISTORY_DAY_ZONE);
   }
-  return formatter;
 }
 
 function toMs(at: string | number | Date): number {
@@ -225,24 +218,14 @@ export type ResolvedRow =
   /** The short interruptions of one service on one day, newest first. `at` is the end of the newest. */
   | (RowBase & { type: "blips"; service: string; limitMinutes: BlipMinutes; items: BlipItem[] });
 
-const wallFormatters = new Map<string, Intl.DateTimeFormat>();
-
 /**
  * The clock time in `zone` at an instant, as the UTC instant that reads the
  * same (the form feed times are kept in). Only for ordering rows; UTC is itself.
  */
 function wallClockMs(ms: number, zone: string): number {
   if (zone === HISTORY_DAY_ZONE) return ms;
-  let formatter = wallFormatters.get(zone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-GB", {
-      timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-    });
-    wallFormatters.set(zone, formatter);
-  }
-  const parts: Record<string, number> = {};
-  for (const part of formatter.formatToParts(new Date(ms))) if (part.type !== "literal") parts[part.type] = Number(part.value);
-  const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  const clock = wallTimeAt(ms, zone);
+  const wall = asUtcMs(clock) + (clock.second ?? 0) * 1000;
   return Number.isNaN(wall) ? ms : wall + (((ms % 1000) + 1000) % 1000);
 }
 

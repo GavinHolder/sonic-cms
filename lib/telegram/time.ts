@@ -7,63 +7,13 @@
  * that instant, then checks the answer by formatting it back.
  */
 
+import { asUtcMs, isSupportedTimezone, wallTimeAt, type WallTime } from "@/lib/timezone";
+
 export const DEFAULT_TIMEZONE = "UTC";
 export const TIME_EXAMPLE = "2026-12-03 14:30";
 
-let zones: Set<string> | null = null;
-
-const ZONE_SHAPE = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){1,2}$/;
-
-/**
- * True for an IANA zone this server can use, plus "UTC".
- * Intl.supportedValuesOf lists one name per zone, but browsers report older or
- * newer names for the same place (Asia/Kolkata and Asia/Calcutta). So a name
- * that is not in the list is still accepted when it has the Area/City shape and
- * the server's Intl can build a clock for it.
- */
-export function isSupportedTimezone(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 64) return false;
-  if (value === "UTC") return true;
-  if (zones === null) zones = new Set(Intl.supportedValuesOf("timeZone"));
-  if (zones.has(value)) return true;
-  if (!ZONE_SHAPE.test(value)) return false;
-  try {
-    new Intl.DateTimeFormat("en-GB", { timeZone: value });
-    zones.add(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-interface WallTime { year: number; month: number; day: number; hour: number; minute: number }
-
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatterFor(timezone: string): Intl.DateTimeFormat {
-  let formatter = formatters.get(timezone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-GB", {
-      timeZone: timezone, hourCycle: "h23",
-      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-    });
-    formatters.set(timezone, formatter);
-  }
-  return formatter;
-}
-
-/** The wall-clock time in `timezone` at the instant `ms`. */
-function wallTimeAt(ms: number, timezone: string): WallTime {
-  const parts: Record<string, number> = {};
-  for (const part of formatterFor(timezone).formatToParts(new Date(ms))) {
-    if (part.type !== "literal") parts[part.type] = Number(part.value);
-  }
-  return { year: parts.year, month: parts.month, day: parts.day, hour: parts.hour, minute: parts.minute };
-}
-
-function asUtcMs(w: WallTime): number {
-  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
-}
+// The zone rules live in lib/timezone.ts (shared with the status history); the name stays available from here.
+export { isSupportedTimezone };
 
 function sameWallTime(a: WallTime, b: WallTime): boolean {
   return a.year === b.year && a.month === b.month && a.day === b.day && a.hour === b.hour && a.minute === b.minute;

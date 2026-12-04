@@ -15,7 +15,7 @@ import { readNavbarConfig as readConfig, writeNavbarConfig as writeConfig } from
 import { isStatusButtonStyle, normaliseExtraServices, validateStatusFeedUrl } from "@/lib/network-status";
 import { publicHistoryDays } from "@/lib/status-notices";
 import { isBlipMinutes } from "@/lib/status-history";
-import { isSupportedTimezone } from "@/lib/telegram/time";
+import { isSupportedTimezone } from "@/lib/timezone";
 import { SITE_NOTICE_SWITCH_KEYS, isSiteNoticeStyle } from "@/lib/site-notices";
 
 /**
