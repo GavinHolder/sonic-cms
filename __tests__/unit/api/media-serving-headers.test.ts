@@ -136,6 +136,7 @@ describe.each(routes)('GET %s — response headers', (_name, get) => {
     expect(res.status).toBe(200)
     expect(res.headers.get('Content-Type')).toBe('application/octet-stream')
     expect(res.headers.get('Content-Disposition')).toBe('attachment')
+    expect(res.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox")
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff')
     expect(res.headers.get('Cache-Control')).toBe(CACHE)
   })

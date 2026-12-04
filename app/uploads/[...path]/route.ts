@@ -6,9 +6,10 @@ import { mediaServeHeaders } from "@/lib/media/serve-headers";
 
 /**
  * Serve user-uploaded files from public/uploads/.
- * Next.js standalone mode does not serve runtime-added files from public/ —
- * only files present at build time are available as static assets.
- * This route handler reads the file from disk at request time.
+ * Next.js indexes public/ once, when the server starts: files present at that moment are
+ * served by its static file handler and never reach this route (their headers come from
+ * next.config.ts — see lib/media/serve-headers.ts). Files added while the server is running
+ * are not in that index; this route handler reads those from disk at request time.
  */
 
 export async function GET(

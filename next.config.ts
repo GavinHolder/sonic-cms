@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { staticUploadHeaderRules } from "./lib/media/serve-headers";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
@@ -33,10 +34,15 @@ const nextConfig: NextConfig = {
       "/volt-layer-order-rules.js",
       "/volt-slots-rules.js",
     ];
-    return noCacheFiles.map((source) => ({
+    const noCacheRules = noCacheFiles.map((source) => ({
       source,
       headers: [{ key: "Cache-Control", value: "no-cache" }],
     }));
+    // Uploaded files that exist when the server starts are served by Next's static file
+    // handler, not by the /uploads and /images/uploads route handlers, so their protective
+    // headers have to be set here. Scoped to those two folders only; the rules and the
+    // reasoning live in lib/media/serve-headers.ts (single source of truth).
+    return [...noCacheRules, ...staticUploadHeaderRules()];
   },
   images: {
     remotePatterns: [
