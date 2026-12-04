@@ -1,16 +1,12 @@
 {
-  "version": "1.87.1",
+  "version": "1.87.2",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-04",
   "changelog": {
     "features": [],
     "bugfixes": [
-      "Uploaded files are checked by their content and stored under a server-chosen extension",
-      "Uploaded files are served with safer headers; unknown file types download instead of opening in the browser",
-      "Template import converts SVG images to WebP",
-      "Backup restore refuses paths outside the uploads folder",
-      "Clearer upload error messages, including in Site Settings for the logo and favicon",
-      "MOV video is refused with guidance to export it as MP4"
+      "Status page: each incident lists its newest update first, with the first post last",
+      "Status page: the Outages, Maintenance and Resolved counts always show the totals for all services"
     ],
     "breaking": []
   }

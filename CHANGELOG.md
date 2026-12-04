@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-04] v1.87.2 — Status page: newest update first, counts for all services
+
+### Fixed
+- On the public status page, each incident lists its newest update first (the "Resolved" message when it is closed), with older updates under it and the first post last. The same number of messages shows as before; "Show N earlier updates" now sits under them and opens the older ones below.
+- The Outages, Maintenance and Resolved counts at the top of the status page always show the totals for all services. Picking a service only narrows the list underneath.
+
+### Notes
+- The admin page, Telegram messages, the website notice bar and the public API are unchanged.
+
+---
+
 ## [2026-12-04] v1.87.1 — Safer uploads
 
 ### Fixed
