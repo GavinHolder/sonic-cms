@@ -37,6 +37,14 @@ const FTYP_SCAN_BYTES = 256;
 
 export const MOV_NOT_SUPPORTED_MESSAGE = "MOV video isn't supported. Export it as MP4.";
 
+/**
+ * Hard stop, in seconds, for turning an untrusted SVG into a raster image. A small SVG can
+ * describe an enormous amount of drawing work; without a limit one upload could hold a worker
+ * for minutes. Applied only to SVG input, never to ordinary raster images.
+ */
+export const SVG_RASTER_TIMEOUT_SECONDS = 10;
+export const SVG_TOO_COMPLEX_MESSAGE = "This SVG is too complex to convert. Simplify it or upload a PNG instead.";
+
 const EXTENSIONS: Readonly<Record<SniffedMediaType, string>> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -216,11 +224,60 @@ export function mediaClassOf(type: string): MediaClass | null {
  *   caller reports the error; nothing is stored.
  */
 export function looksLikeSvg(bytes: Uint8Array): boolean {
-  const head = bytes.subarray(0, SNIFF_BYTES);
-  const text = new TextDecoder("utf-8").decode(head);
-  return /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?[^>]*>\s*)*<svg[\s>/]/.test(
-    text
-  );
+  // Hand-written forward-only scanner: every step moves `i` forward (or returns), so the work
+  // is linear in the at most SNIFF_BYTES examined. Do NOT replace this with a regex — nested
+  // optional groups over comments/doctypes backtrack exponentially on hostile input.
+  const text = new TextDecoder("utf-8").decode(bytes.subarray(0, SNIFF_BYTES));
+  const end = text.length;
+  let i = 0;
+
+  const isSpace = (code: number) => code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+  const skipSpace = () => {
+    while (i < end && isSpace(text.charCodeAt(i))) i++;
+  };
+  /** Move past the next `terminator` found at or after `from`; false when there is none. */
+  const skipPast = (terminator: string, from: number): boolean => {
+    const at = text.indexOf(terminator, from);
+    if (at < 0) return false;
+    i = at + terminator.length;
+    return true;
+  };
+
+  if (text.charCodeAt(0) === 0xfeff) i = 1; // BOM (TextDecoder normally strips it already)
+  skipSpace();
+
+  if (text.startsWith("<?xml", i)) {
+    if (!skipPast("?>", i + 5)) return false;
+    skipSpace();
+  }
+
+  let sawDoctype = false;
+  for (;;) {
+    if (text.startsWith("<!--", i)) {
+      if (!skipPast("-->", i + 4)) return false;
+    } else if (!sawDoctype && text.startsWith("<!DOCTYPE", i)) {
+      sawDoctype = true;
+      const close = text.indexOf(">", i + 9);
+      if (close < 0) return false;
+      const subset = text.indexOf("[", i + 9);
+      if (subset >= 0 && subset < close) {
+        // internal subset: `[ … ]` then the closing `>`
+        if (!skipPast("]", subset + 1)) return false;
+        skipSpace();
+        if (text.charAt(i) !== ">") return false;
+        i += 1;
+      } else {
+        i = close + 1;
+      }
+    } else {
+      break;
+    }
+    skipSpace();
+  }
+
+  if (!text.startsWith("<svg", i)) return false;
+  const next = text.charCodeAt(i + 4);
+  return next === 0x3e /* > */ || next === 0x2f /* / */ || isSpace(next);
 }
 
 export type UploadVerdict =

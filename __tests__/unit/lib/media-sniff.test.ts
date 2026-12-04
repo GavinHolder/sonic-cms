@@ -307,3 +307,73 @@ describe('classifyUpload', () => {
     expect(MOV_NOT_SUPPORTED_MESSAGE).toBe("MOV video isn't supported. Export it as MP4.")
   })
 })
+
+describe('looksLikeSvg — linear time on hostile input', () => {
+  const enc = (text: string) => new TextEncoder().encode(text)
+  const timed = (bytes: Uint8Array) => {
+    const start = performance.now()
+    const result = looksLikeSvg(bytes)
+    return { result, ms: performance.now() - start }
+  }
+
+  const hostile: Array<[string, Uint8Array]> = [
+    ['repeated DOCTYPEs then junk', enc('<!DOCTYPE abcdefgh>'.repeat(7) + 'x')],
+    ['many repeated DOCTYPEs then junk', enc('<!DOCTYPE abcdefgh>'.repeat(200) + 'x')],
+    ['500 empty comments then junk', enc('<!---->'.repeat(500) + 'x')],
+    ['400 comments then junk', enc('<!-- a -->'.repeat(400) + 'x')],
+    ['1 MB of "<"', enc('<'.repeat(1024 * 1024))],
+    ['1 MB of whitespace', enc(' '.repeat(1024 * 1024))],
+    ['unterminated comment full of dashes', enc('<!--' + '-'.repeat(100_000))],
+    ['unterminated doctype subset', enc('<!DOCTYPE svg [' + '['.repeat(100_000))],
+    ['unterminated prolog', enc('<?xml ' + '?'.repeat(100_000))],
+    ['nested-looking comment openers', enc('<!--<!--'.repeat(50_000))],
+  ]
+
+  it.each(hostile)('%s → false in under 50 ms', (_label, bytes) => {
+    looksLikeSvg(enc('<svg/>')) // warm up
+    const { result, ms } = timed(bytes)
+    expect(result).toBe(false)
+    expect(ms).toBeLessThan(50)
+  })
+
+  it('still accepts the legitimate shapes', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'
+    for (const text of [
+      svg,
+      '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n' + svg,
+      '<!DOCTYPE svg [ <!ENTITY ns "http://www.w3.org/2000/svg"> ]>\n' + svg,
+      '<!DOCTYPE svg [\n  <!ENTITY a "1">\n  <!ENTITY b "2">\n]>' + svg,
+      '<!-- made-with: some-tool - v1.2 -- almost -->\n' + svg,
+      '<!-- a --><!-- b -->\n<!DOCTYPE svg>\n<!-- c -->\n' + svg,
+      '﻿' + svg,
+      '﻿<?xml version="1.0"?>' + svg,
+      ' \t\r\n' + svg,
+      '<svg>',
+      '<svg/>',
+      '<svg\n width="1"/>',
+      '<!---->'.repeat(100) + svg,
+    ]) {
+      expect(looksLikeSvg(enc(text)), text.slice(0, 60)).toBe(true)
+    }
+  })
+
+  it('still rejects everything else', () => {
+    for (const text of [
+      '',
+      '<html><body><svg/></body></html>',
+      '<!DOCTYPE html><html></html>',
+      '<!DOCTYPE html><svg/>'.replace('<svg/>', '<p>x</p><svg/>'),
+      'plain text mentioning <svg>',
+      '<svgx/>',
+      '<svg-icon/>',
+      '<SVG/>',
+      '<svg',
+      '<!-- <svg/>',
+      '<?xml version="1.0"?><root><svg/></root>',
+      '<!DOCTYPE svg><!DOCTYPE svg><svg/>',
+      'x<svg/>',
+    ]) {
+      expect(looksLikeSvg(enc(text)), text.slice(0, 60)).toBe(false)
+    }
+  })
+})
