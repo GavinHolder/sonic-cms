@@ -116,4 +116,34 @@ describe('PATCH /api/navbar — status history settings', () => {
     // Changing the wrong value to another wrong one is still refused.
     await refused({ ...broken, statusTimezone: 'Still/Wrong' }, 'statusTimezone')
   })
+
+  it('a wrong stored value that is sent back unchanged is saved as the default, not written again', async () => {
+    const broken = { ...defaultNavbarConfig, statusBlipRollup: 'on', statusBlipMinutes: 7, statusTimezone: 'Nowhere/Land' } as unknown as NavbarConfig
+    readMock.mockResolvedValue(broken)
+    expect((await PATCH(patch({ ...broken, statusStyle: 'icon' }))).status).toBe(200)
+    expect(written()).toMatchObject({ statusBlipRollup: false, statusBlipMinutes: 5, statusTimezone: 'UTC', statusStyle: 'icon' })
+  })
+
+  it('each wrong stored value is put right on its own, and a new valid value sent with it is kept', async () => {
+    const broken = { ...defaultNavbarConfig, statusBlipRollup: true, statusBlipMinutes: 10, statusTimezone: 'Nowhere/Land' } as unknown as NavbarConfig
+    readMock.mockResolvedValue(broken)
+    expect((await PATCH(patch({ ...broken, statusBlipMinutes: 15 }))).status).toBe(200)
+    expect(written()).toMatchObject({ statusBlipRollup: true, statusBlipMinutes: 15, statusTimezone: 'UTC' })
+  })
+
+  it('a wrong stored value is left as it is when the field is not sent', async () => {
+    const broken = { ...defaultNavbarConfig, statusBlipMinutes: 7, statusTimezone: 'Nowhere/Land' } as unknown as NavbarConfig
+    readMock.mockResolvedValue(broken)
+    expect((await PATCH(patch({ statusStyle: 'pill' }))).status).toBe(200)
+    expect(written()).toMatchObject({ statusBlipMinutes: 7, statusTimezone: 'Nowhere/Land', statusStyle: 'pill' })
+  })
+
+  it('valid stored values sent back unchanged are written exactly as they were', async () => {
+    const saved = { ...defaultNavbarConfig, statusBlipRollup: true, statusBlipMinutes: 2, statusTimezone: 'Europe/London' } satisfies NavbarConfig
+    readMock.mockResolvedValue(saved)
+    expect((await PATCH(patch({ ...saved, statusStyle: 'icon' }))).status).toBe(200)
+    const { updatedAt: _updatedAt, ...rest } = written()
+    const { updatedAt: _before, ...expected } = { ...saved, statusStyle: 'icon' } as Record<string, unknown>
+    expect(rest).toEqual(expected)
+  })
 })

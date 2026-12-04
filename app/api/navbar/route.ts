@@ -14,7 +14,7 @@ import { type NavbarConfig } from "@/lib/navbar-config";
 import { readNavbarConfig as readConfig, writeNavbarConfig as writeConfig } from "@/lib/navbar-config-server";
 import { isStatusButtonStyle, normaliseExtraServices, validateStatusFeedUrl } from "@/lib/network-status";
 import { publicHistoryDays } from "@/lib/status-notices";
-import { isBlipMinutes } from "@/lib/status-history";
+import { DEFAULT_BLIP_MINUTES, HISTORY_DAY_ZONE, isBlipMinutes } from "@/lib/status-history";
 import { isSupportedTimezone } from "@/lib/timezone";
 import { SITE_NOTICE_SWITCH_KEYS, isSiteNoticeStyle } from "@/lib/site-notices";
 
@@ -91,7 +91,7 @@ export async function PATCH(request: NextRequest) {
     // that is sent must be a real one; nothing is guessed or rounded to the nearest.
     // The editor posts the whole config back, so a value that is simply the stored
     // one again is not a change: a wrong value already in the file (read as off /
-    // UTC everywhere) must not block every other save. It is never written again.
+    // UTC everywhere) must not block every other save.
     const sent = (key: "statusBlipRollup" | "statusBlipMinutes" | "statusTimezone") => body[key] !== undefined && body[key] !== current[key];
     if (sent("statusBlipRollup") && typeof body.statusBlipRollup !== "boolean") {
       return errorResponse("VALIDATION_ERROR", "Grouping short interruptions must be on or off.", 400, "statusBlipRollup");
@@ -102,6 +102,14 @@ export async function PATCH(request: NextRequest) {
     if (sent("statusTimezone") && !isSupportedTimezone(body.statusTimezone)) {
       return errorResponse("VALIDATION_ERROR", "Choose a timezone from the list.", 400, "statusTimezone");
     }
+    // A wrong value in the file that comes back unchanged is put right on this save:
+    // the default is written in its place (off / 5 minutes / UTC, which is how it was read anyway).
+    const resent = (key: "statusBlipRollup" | "statusBlipMinutes" | "statusTimezone") => body[key] !== undefined && body[key] === current[key];
+    const repaired: Partial<NavbarConfig> = {
+      ...(resent("statusBlipRollup") && typeof current.statusBlipRollup !== "boolean" && { statusBlipRollup: false }),
+      ...(resent("statusBlipMinutes") && !isBlipMinutes(current.statusBlipMinutes) && { statusBlipMinutes: DEFAULT_BLIP_MINUTES }),
+      ...(resent("statusTimezone") && !isSupportedTimezone(current.statusTimezone) && { statusTimezone: HISTORY_DAY_ZONE }),
+    };
 
     const updated: NavbarConfig = {
       ...current,
@@ -144,6 +152,7 @@ export async function PATCH(request: NextRequest) {
       ...(typeof body.statusBlipRollup === "boolean" && { statusBlipRollup: body.statusBlipRollup }),
       ...(isBlipMinutes(body.statusBlipMinutes) && { statusBlipMinutes: body.statusBlipMinutes }),
       ...(isSupportedTimezone(body.statusTimezone) && { statusTimezone: body.statusTimezone }),
+      ...repaired,
       ...Object.fromEntries(SITE_NOTICE_SWITCH_KEYS.filter((key) => body[key] !== undefined).map((key) => [key, body[key] === true])),
       ...(isSiteNoticeStyle(body.noticeStyle) && { noticeStyle: body.noticeStyle }),
       statusFeedUrl,
