@@ -275,6 +275,57 @@ describe('listNoticeHistory — the admin list', () => {
     expect(fakeDb.calls.filter((c) => c === 'statusNotice.findMany')).toHaveLength(3)
   })
 
+  it('without `ended` the query is exactly the one from before: no extra condition, removed notices included', async () => {
+    await put('n1')
+    await listNoticeHistory(ALL, NOW)
+    expect(fakeDb.finds.at(-1)?.where).toEqual({})
+    await listNoticeHistory({ ...ALL, ended: false }, NOW)
+    expect(fakeDb.finds.at(-1)?.where).toEqual({})
+    await listNoticeHistory({ ...ALL, includeDeleted: false, category: 'outage', service: 'Fibre' }, NOW)
+    expect(fakeDb.finds.at(-1)?.where).toEqual({ deletedAt: null, category: 'outage', services: { has: 'Fibre' } })
+  })
+
+  it('`ended` lists only notices that have ended: resolved, or maintenance more than 24 hours past its planned end', async () => {
+    const maintenance = { category: 'maintenance', kind: 'planned', createdAt: ago(5 * DAY), scheduledStart: ago(4 * DAY) }
+    await put('open')
+    await resolved('resolved', DAY)
+    await put('reopened', { status: 'open', resolvedAt: null, createdAt: ago(3 * DAY) }, [{ text: 'Down.' }, { text: 'Fixed.', closing: true }])
+    await put('auto-closed', { ...maintenance, scheduledEnd: ago(2 * DAY) })
+    await put('overdue', { ...maintenance, scheduledEnd: ago(DAY / 2) })
+    await put('no-end', { ...maintenance, scheduledEnd: null })
+    await put('upcoming', { ...maintenance, scheduledStart: new Date(NOW.getTime() + DAY), scheduledEnd: new Date(NOW.getTime() + 2 * DAY) })
+    await put('completed-by-staff', { ...maintenance, status: 'resolved', resolvedAt: ago(DAY), scheduledEnd: ago(DAY) })
+    const page = await listNoticeHistory({ ...ALL, ended: true }, NOW)
+    expect(idsOf(page).sort()).toEqual(['auto-closed', 'completed-by-staff', 'resolved'])
+    // The list and the rule each row is described by never disagree.
+    expect(page.days.flatMap((d) => d.rows).every((row) => row.ended)).toBe(true)
+    expect(page.total).toBe(3)
+  })
+
+  it('`ended` keeps the 24-hour edge of the safety net: exactly 24 hours past the end is still running', async () => {
+    const maintenance = { category: 'maintenance', kind: 'planned', createdAt: ago(5 * DAY), scheduledStart: ago(4 * DAY) }
+    await put('exactly-24h', { ...maintenance, scheduledEnd: ago(DAY) })
+    await put('a-moment-more', { ...maintenance, scheduledEnd: ago(DAY + 1) })
+    // A start in the future is "scheduled" whatever its end says, as maintenancePhase reads it.
+    await put('starts-later', { ...maintenance, scheduledStart: new Date(NOW.getTime() + 1), scheduledEnd: ago(2 * DAY) })
+    await put('starts-now', { ...maintenance, scheduledStart: NOW, scheduledEnd: ago(2 * DAY) })
+    await put('no-start', { ...maintenance, scheduledStart: null, scheduledEnd: ago(2 * DAY) })
+    const page = await listNoticeHistory({ ...ALL, ended: true }, NOW)
+    expect(idsOf(page).sort()).toEqual(['a-moment-more', 'no-start', 'starts-now'])
+    const all = (await listNoticeHistory(ALL, NOW)).days.flatMap((d) => d.rows)
+    expect(all.filter((row) => row.ended).map((row) => row.id).sort()).toEqual(['a-moment-more', 'no-start', 'starts-now'])
+  })
+
+  it('`ended` never lists a removed notice, whatever includeDeleted says, and still filters and pages', async () => {
+    await resolved('kept', DAY)
+    await resolved('removed', 2 * DAY, { deletedAt: new Date(), deletedBy: 'user:1' })
+    await resolved('core', 3 * DAY, { services: ['Core'] })
+    expect(idsOf(await listNoticeHistory({ ...ALL, ended: true }, NOW))).toEqual(['kept', 'core'])
+    expect(idsOf(await listNoticeHistory({ ...ALL, ended: true, includeDeleted: false }, NOW))).toEqual(['kept', 'core'])
+    expect(idsOf(await listNoticeHistory({ ...ALL, ended: true, service: 'Core' }, NOW))).toEqual(['core'])
+    expect(await listNoticeHistory({ ...ALL, ended: true, pageSize: 1, page: 2 }, NOW)).toMatchObject({ page: 2, pages: 2, total: 2 })
+  })
+
   it('never asks for more than 100 a page', async () => {
     await put('n1')
     await listNoticeHistory({ ...ALL, pageSize: 100000 }, NOW)

@@ -1,11 +1,13 @@
 /**
- * GET /api/status-notices/history?page=&month=&q=&category=&service= — every
+ * GET /api/status-notices/history?page=&month=&q=&category=&service=&ended= — every
  * staff-written update ever posted, newest first, grouped by day, 20 a page
  * (EDITOR and above).
  *
  * Removed updates are listed too, marked `deleted`: nothing is ever taken out of
  * the record. `month` is "YYYY-MM" (none = all time); `q` searches the area,
  * places, services and message texts; `category` and `service` narrow the list.
+ * `ended=1` lists only the notices that have ended (resolved, or maintenance
+ * closed by the 24-hour safety net) and leaves removed ones out; it only reads.
  * A value that is present but wrong is a 400.
  *
  * Days, "today" and what a month covers follow the site timezone (the admin

@@ -109,6 +109,8 @@ export function daysLabel(days: number): string {
 export const MAX_PUBLIC_RESOLVED = 50;
 /** Maintenance left uncleared this long after its planned end is shown as completed. */
 export const MAINTENANCE_AUTO_CLOSE_HOURS = 24;
+/** The same safety net in milliseconds: the one number maintenancePhase and the history's "ended" filter both read. */
+export const MAINTENANCE_AUTO_CLOSE_MS = MAINTENANCE_AUTO_CLOSE_HOURS * 60 * 60 * 1000;
 
 export interface NoticeEntry {
   id: string;
@@ -382,7 +384,7 @@ export function maintenancePhase(notice: MaintenanceTiming, now: string | number
   const end = notice.scheduledEnd === null ? NaN : Date.parse(notice.scheduledEnd);
   if (!Number.isNaN(start) && at < start) return "scheduled";
   if (!Number.isNaN(end) && at > end) {
-    return at > end + MAINTENANCE_AUTO_CLOSE_HOURS * 60 * 60 * 1000 ? "completed" : "overdue";
+    return at > end + MAINTENANCE_AUTO_CLOSE_MS ? "completed" : "overdue";
   }
   return "in_progress";
 }

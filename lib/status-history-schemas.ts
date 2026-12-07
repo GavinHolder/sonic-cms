@@ -42,6 +42,8 @@ export const adminHistoryQuerySchema = z.object({
     z.string().max(MAX_HISTORY_SEARCH_INPUT, `Search for ${MAX_HISTORY_SEARCH_INPUT} characters or fewer.`).transform((text) => cleanLine(text).toLowerCase())
       .nullable().default(null),
   ),
+  /** "1" = only notices that have ended (and are not removed). Any other value that is present is refused. */
+  ended: z.preprocess(blankToUndefined, z.literal("1", { message: "That filter is not valid." }).transform(() => true).or(z.undefined().transform(() => false))),
 });
 
 export type QueryCheck<T> = { ok: true; data: T } | { ok: false; message: string; field?: string };

@@ -46,6 +46,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
+  MAINTENANCE_AUTO_CLOSE_MS,
   NOTICE_CATEGORIES,
   PUBLIC_RESOLVED_DAYS,
   publicHistoryDays,
@@ -307,6 +308,11 @@ export interface HistoryQuery {
   service?: string | null;
   /** Whether removed notices are listed too (marked `deleted`). */
   includeDeleted: boolean;
+  /**
+   * True = only notices that have ended (noticeEndedAt is not null), and never a
+   * removed one, whatever `includeDeleted` says. Left out or false, nothing is narrowed.
+   */
+  ended?: boolean;
   /** The site timezone: decides each notice's day and what a month covers. UTC when left out or not known. */
   timezone?: string;
 }
@@ -342,14 +348,37 @@ function postedBy(row: { authorRef: string | null; authorName: string | null }):
   return row.authorRef?.startsWith("telegram:") ? `Telegram: ${row.authorName}` : row.authorName;
 }
 
-function historyWhere(query: HistoryQuery): Prisma.StatusNoticeWhereInput {
+/**
+ * noticeEndedAt (lib/status-notices.ts) as a database condition, so the list can
+ * be counted and paged by the database: closed by staff, or maintenance the
+ * safety net closed. The second branch is maintenancePhase's "completed" for a
+ * notice that is not resolved: the start (if any) has been reached and now is
+ * more than MAINTENANCE_AUTO_CLOSE_MS past the planned end. A notice with no
+ * planned end never matches (`lt` is false for null).
+ */
+function endedWhere(now: Date): Prisma.StatusNoticeWhereInput {
+  return {
+    OR: [
+      { status: "resolved" },
+      {
+        status: { not: "resolved" },
+        category: "maintenance",
+        scheduledEnd: { lt: new Date(now.getTime() - MAINTENANCE_AUTO_CLOSE_MS) },
+        OR: [{ scheduledStart: null }, { scheduledStart: { lte: now } }],
+      },
+    ],
+  };
+}
+
+function historyWhere(query: HistoryQuery, now: Date): Prisma.StatusNoticeWhereInput {
   const range = query.month ? monthRange(query.month, historyTimezone(query.timezone)) : null;
   // Prisma sends `contains` to PostgreSQL as LIKE '%…%' without escaping, so the
   // LIKE wildcards (% and _) and the escape character are escaped here: a search
   // for "100%" then finds that text, not everything.
   const q = (query.q ?? "").trim().toLowerCase().slice(0, MAX_HISTORY_SEARCH).replace(/[\\%_]/g, (c) => `\\${c}`);
   return {
-    ...(query.includeDeleted ? {} : { deletedAt: null }),
+    ...(query.includeDeleted && query.ended !== true ? {} : { deletedAt: null }),
+    ...(query.ended === true ? endedWhere(now) : {}),
     ...(range ? { createdAt: { gte: range.from, lt: range.to } } : {}),
     ...(query.category ? { category: query.category } : {}),
     ...(query.service ? { services: { has: query.service } } : {}),
@@ -413,7 +442,8 @@ export async function ensureSearchText(): Promise<void> {
 
 /**
  * One page of everything ever posted, newest first by the time it was posted,
- * grouped by day. Paged and filtered by the database.
+ * grouped by day. Paged and filtered by the database. With `ended`, only the
+ * notices that have ended and are not removed.
  *
  * ASSUMPTIONS: the query has passed the route's schema (month is "YYYY-MM",
  * category is one of the three, q and service are short cleaned text). Every
@@ -421,7 +451,7 @@ export async function ensureSearchText(): Promise<void> {
  * Throws HistoryUnavailableError when the database cannot be read.
  */
 export async function listNoticeHistory(query: HistoryQuery, now: Date = new Date()): Promise<HistoryPage> {
-  const where = historyWhere(query);
+  const where = historyWhere(query, now);
   if (where.searchText !== undefined) await ensureSearchText();
   try {
     const total = await prisma.statusNotice.count({ where });

@@ -187,8 +187,21 @@ describe('GET /api/status-notices/history', () => {
     expect(body.data.days.flatMap((d: { rows: Array<{ id: string }> }) => d.rows.map((r) => r.id))).toEqual(['match'])
   })
 
+  it('`ended=1` lists only notices that have ended and are not removed; without it nothing changes', async () => {
+    await put('open', { createdAt: ago(HOUR) })
+    await put('done', { createdAt: ago(3 * HOUR), status: 'resolved', resolvedAt: ago(2 * HOUR) })
+    await put('removed', { createdAt: ago(5 * HOUR), status: 'resolved', resolvedAt: ago(4 * HOUR), deletedAt: new Date(), deletedBy: 'user:7' })
+    const ids = async (query: string) =>
+      (await (await historyGET(req(`${URL_}${query}`, UserRole.EDITOR))).json()).data.days.flatMap((d: { rows: Array<{ id: string }> }) => d.rows.map((r) => r.id))
+    expect(await ids('?ended=1')).toEqual(['done'])
+    expect(await ids('')).toEqual(['open', 'done', 'removed'])
+    expect(await ids('?ended=')).toEqual(['open', 'done', 'removed'])
+    expect((await historyGET(req(`${URL_}?ended=1`))).status).toBe(401)
+    expect((await historyGET(req(`${URL_}?ended=1`, UserRole.VIEWER))).status).toBe(403)
+  })
+
   it('refuses values that are present but wrong', async () => {
-    for (const bad of ['month=2026-13', 'month=December', 'category=fire', 'page=0', `q=${'x'.repeat(101)}`, `service=${'x'.repeat(200)}`]) {
+    for (const bad of ['month=2026-13', 'month=December', 'category=fire', 'page=0', `q=${'x'.repeat(101)}`, `service=${'x'.repeat(200)}`, 'ended=0', 'ended=true', 'ended=yes', 'ended=11', 'ended=%201']) {
       const res = await historyGET(req(`${URL_}?${bad}`, UserRole.EDITOR))
       expect(res.status, bad).toBe(400)
     }
