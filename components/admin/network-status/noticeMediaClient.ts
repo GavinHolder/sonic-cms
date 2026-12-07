@@ -22,14 +22,12 @@
  */
 
 import { refreshSession } from "@/lib/fetch-with-refresh";
-import { networkError, readUploadOutcome, type UploadError, type UploadSource } from "./noticeMediaRules";
+import { networkError, readUploadOutcome, uploadNameHeader, type UploadError, type UploadSource } from "./noticeMediaRules";
 
 export const NOTICE_UPLOAD_PATH = "/api/media/upload/notice";
 /** A little above the server's own 50-second deadline, so its clear answer arrives first. */
 const SEND_TIMEOUT_MS = 70_000;
 const BUSY_RETRY_MS = 2000;
-/** Well inside what the server accepts for the name header once encoded. */
-const NAME_MAX_CHARS = 200;
 
 export type SendResult = { kind: "response"; status: number; body: unknown } | { kind: "network" } | { kind: "aborted" };
 export type SendPhoto<F extends UploadSource = File> = (file: F, onProgress: (percent: number) => void, signal: AbortSignal) => Promise<SendResult>;
@@ -59,7 +57,7 @@ export const sendPhotoXhr: SendPhoto<File> = (file, onProgress, signal) =>
     xhr.open("POST", NOTICE_UPLOAD_PATH);
     xhr.timeout = SEND_TIMEOUT_MS;
     xhr.setRequestHeader("Content-Type", file.type !== "" ? file.type : "application/octet-stream");
-    xhr.setRequestHeader("X-Upload-Name", encodeURIComponent(Array.from(file.name).slice(0, NAME_MAX_CHARS).join("")));
+    xhr.setRequestHeader("X-Upload-Name", uploadNameHeader(file.name));
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress((event.loaded / event.total) * 100);
     };

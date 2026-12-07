@@ -57,6 +57,8 @@ export default function MediaPicker({ uploads, idBase, disabled = false }: Media
   const inputRef = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const focusInput = useRef(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  const retried = useRef<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -66,6 +68,16 @@ export default function MediaPicker({ uploads, idBase, disabled = false }: Media
     focusInput.current = false;
     inputRef.current?.focus();
   }, [items.length]);
+
+  // Retry takes its own button away once the row is back in line: move the keyboard to that row's Remove button.
+  useEffect(() => {
+    const key = retried.current;
+    if (key === null) return;
+    retried.current = null;
+    if (items.find((item) => item.key === key)?.status === "failed") return;
+    const remove = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>("button[data-remove-key]") ?? []).find((button) => button.dataset.removeKey === key);
+    (remove ?? inputRef.current)?.focus();
+  }, [items]);
 
   const labelId = `${idBase}-photos-label`;
   const inputId = `${idBase}-photos-input`;
@@ -125,7 +137,7 @@ export default function MediaPicker({ uploads, idBase, disabled = false }: Media
       )}
 
       {items.length > 0 && (
-        <ul className={styles.files} aria-label="Photos for this message">
+        <ul className={styles.files} ref={listRef} aria-label="Photos for this message">
           {items.map((item) => {
             const title = rowTitle(item, items);
             const status = rowStatus(item, online);
@@ -153,7 +165,7 @@ export default function MediaPicker({ uploads, idBase, disabled = false }: Media
                     </div>
                   )}
                   {item.status === "failed" && item.retryable && (
-                    <button type="button" className={`btn btn-sm btn-outline-secondary ${styles.retry}`} disabled={disabled} onClick={() => uploads.retry(item.key)}>
+                    <button type="button" className={`btn btn-sm btn-outline-secondary ${styles.retry}`} disabled={disabled} onClick={() => { retried.current = item.key; uploads.retry(item.key); }}>
                       Retry<span className="visually-hidden"> {title}</span>
                     </button>
                   )}
@@ -163,6 +175,7 @@ export default function MediaPicker({ uploads, idBase, disabled = false }: Media
                   className={styles.remove}
                   disabled={disabled}
                   aria-label={`Remove ${title}`}
+                  data-remove-key={item.key}
                   onClick={() => {
                     focusInput.current = true;
                     uploads.remove(item.key);

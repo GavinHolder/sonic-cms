@@ -5,18 +5,17 @@
  * - noticeMediaClient: one upload, with the session refresh and the busy retry
  */
 import { describe, it, expect, vi } from 'vitest'
-import { MAX_MEDIA_PER_ENTRY } from '@/lib/status-notices-media-model'
-import { isPhotoType } from '@/lib/media/image'
+import { MAX_MEDIA_PER_ENTRY, NOTICE_PHOTO_MAX_BYTES, NOTICE_PHOTO_TYPES } from '@/lib/status-notices-media-model'
+import { DECODER_FORMAT, isPhotoType } from '@/lib/media/image'
 import {
   LIMIT_REACHED_MESSAGE,
-  NOTICE_PHOTO_MAX_BYTES,
-  NOTICE_PHOTO_TYPES,
   formatBytes,
   mediaIdsField,
   photoAlt,
   precheckFile,
   readUploadOutcome,
   uploadErrorFor,
+  uploadNameHeader,
   waitingReason,
 } from '@/components/admin/network-status/noticeMediaRules'
 import {
@@ -24,8 +23,10 @@ import {
   nextQueued,
   pendingCount,
   queueMediaIds,
+  queueMediaIdsField,
   queueReducer,
   slotsLeft,
+  unpostedCount,
   type PhotoQueue,
   type QueueAction,
 } from '@/components/admin/network-status/noticeMediaQueue'
@@ -41,14 +42,16 @@ const add = (...files: Array<ReturnType<typeof file>>): QueueAction => ({
   files: files.map((f) => ({ key: f.name, file: f, preview: `blob:${f.name}` })),
 })
 
-describe('limits match the server', () => {
-  it('uses the same size cap as the upload route', async () => {
+describe('one set of limits for the server and the composer', () => {
+  it('is 8 MB, and the upload route reads the same number', async () => {
     const server = await import('@/lib/status-notices-media-upload')
-    expect(NOTICE_PHOTO_MAX_BYTES).toBe(server.NOTICE_UPLOAD_MAX_BYTES)
+    expect(NOTICE_PHOTO_MAX_BYTES).toBe(8 * 1024 * 1024)
+    expect(server.NOTICE_UPLOAD_MAX_BYTES).toBe(NOTICE_PHOTO_MAX_BYTES)
   })
 
-  it('accepts exactly the photo types the server converts', () => {
+  it('is JPG, PNG and WebP, and the server converts exactly those', () => {
     expect([...NOTICE_PHOTO_TYPES].sort()).toEqual(['image/jpeg', 'image/png', 'image/webp'])
+    expect(Object.keys(DECODER_FORMAT).sort()).toEqual([...NOTICE_PHOTO_TYPES].sort())
     for (const type of NOTICE_PHOTO_TYPES) expect(isPhotoType(type)).toBe(true)
     for (const type of ['image/gif', 'image/heic', 'image/svg+xml', 'video/mp4']) expect(precheckFile(file('x', 10, type))).not.toBeNull()
   })
@@ -90,7 +93,7 @@ describe('uploadErrorFor', () => {
     [413, null, /larger than 8 MB/, false],
     [429, 'RATE_LIMITED', /Wait a few minutes/, true],
     [429, null, /Wait a few minutes/, true],
-    [429, 'QUOTA', /upload limit for today/, true],
+    [429, 'QUOTA', /upload limit for today/, false],
     [507, 'STORAGE_FULL', /out of space/, true],
     [503, 'BUSY', /busy/, true],
     [408, 'UPLOAD_TIMEOUT', /took too long/, true],
@@ -110,7 +113,9 @@ describe('uploadErrorFor', () => {
 
   it('uses the server wording where one code has two meanings', () => {
     expect(uploadErrorFor(400, 'UNSUPPORTED_TYPE', 'Video is not supported yet. Use a photo (JPG, PNG or WebP).').message).toMatch(/Video is not supported yet/)
-    expect(uploadErrorFor(429, 'QUOTA', 'You have too many photos waiting to be posted. Post or wait before adding more.').message).toMatch(/waiting to be posted/)
+    const pending = uploadErrorFor(429, 'QUOTA', 'You have too many photos waiting to be posted. Post or wait before adding more.')
+    expect(pending.message).toMatch(/waiting to be posted/)
+    expect(pending.retryable).toBe(false)
   })
 
   it('never shows server text for other codes, or text that is not a short sentence', () => {
@@ -158,6 +163,26 @@ describe('mediaIdsField', () => {
 
   it('sends an empty list when every photo was removed from a message that had some', () => {
     expect(mediaIdsField([ID(1)], [])).toEqual({ mediaIds: [] })
+  })
+})
+
+describe('uploadNameHeader', () => {
+  it('encodes an ordinary name', () => {
+    expect(uploadNameHeader('trench damage.jpg')).toBe('trench%20damage.jpg')
+    expect(decodeURIComponent(uploadNameHeader('fotó 📷.png'))).toBe('fotó 📷.png')
+  })
+
+  it('never throws on a name with half a character in it, and stays decodable', () => {
+    for (const name of ['\uD800.jpg', 'a\uDC00b.png', '\uD83D']) {
+      const header = uploadNameHeader(name)
+      expect(() => decodeURIComponent(header)).not.toThrow()
+      expect(header).not.toBe('')
+    }
+    expect(decodeURIComponent(uploadNameHeader('\uD800.jpg'))).toMatch(/\.jpg$/)
+  })
+
+  it('keeps a long name short', () => {
+    expect(Array.from(decodeURIComponent(uploadNameHeader('é'.repeat(500)))).length).toBe(200)
   })
 })
 
@@ -310,6 +335,43 @@ describe('queueReducer', () => {
     const q = run([{ type: 'reset', existingIds: [ID(1), ID(2)] }, { type: 'remove', key: `existing:${ID(1)}` }])
     expect(queueMediaIds(q)).toEqual([ID(2)])
     expect(mediaIdsField([ID(1), ID(2)], queueMediaIds(q))).toEqual({ mediaIds: [ID(2)] })
+  })
+
+  it('remembers the photos the message had when the box opened, whatever the message becomes later', () => {
+    // Opened with two photos. Someone else then changes the message; this box is not told and must not care.
+    const opened = run([{ type: 'reset', existingIds: [ID(1), ID(2)] }])
+    expect(opened.baseline).toEqual([ID(1), ID(2)])
+    // A text-only save: no `mediaIds`, so the server keeps whatever the message has now.
+    expect(queueMediaIdsField(opened)).toEqual({})
+    expect(JSON.stringify({ text: 'Corrected.', ...queueMediaIdsField(opened) })).toBe(JSON.stringify({ text: 'Corrected.' }))
+    // A real change in this box is still sent.
+    expect(queueMediaIdsField(run([{ type: 'remove', key: `existing:${ID(2)}` }], opened))).toEqual({ mediaIds: [ID(1)] })
+    const added = run([add(file('a.jpg')), { type: 'start', key: 'a.jpg' }, { type: 'uploaded', key: 'a.jpg', mediaId: ID(3) }], opened)
+    expect(queueMediaIdsField(added)).toEqual({ mediaIds: [ID(1), ID(2), ID(3)] })
+    // While the new photo is still uploading nothing has changed yet.
+    expect(queueMediaIdsField(run([add(file('a.jpg'))], opened))).toEqual({})
+  })
+
+  it('normalises the remembered photos the way it lists them (no repeats, at most four)', () => {
+    const opened = run([{ type: 'reset', existingIds: [ID(1), ID(1), ID(2), ID(3), ID(4), ID(5)] }])
+    expect(opened.baseline).toEqual([ID(1), ID(2), ID(3), ID(4)])
+    expect(queueMediaIdsField(opened)).toEqual({})
+  })
+
+  it('a new message has nothing remembered: no photos, no key', () => {
+    expect(queueMediaIdsField(EMPTY_QUEUE)).toEqual({})
+    expect(queueMediaIdsField(run([add(file('a.jpg')), { type: 'start', key: 'a.jpg' }, { type: 'uploaded', key: 'a.jpg', mediaId: ID(1) }]))).toEqual({ mediaIds: [ID(1)] })
+  })
+
+  it('counts the photos added in this box that would be lost if it closed', () => {
+    expect(unpostedCount(run([{ type: 'reset', existingIds: [ID(1)] }]))).toBe(0)
+    const q = run([
+      { type: 'reset', existingIds: [ID(1)] },
+      add(file('a.jpg'), file('b.jpg'), file('c.heic', 10, 'image/heic')),
+      { type: 'start', key: 'a.jpg' },
+      { type: 'uploaded', key: 'a.jpg', mediaId: ID(2) },
+    ])
+    expect(unpostedCount(q)).toBe(2)
   })
 
   it('reset clears everything, keeps at most four existing photos and drops repeats', () => {

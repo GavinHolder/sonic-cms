@@ -37,6 +37,7 @@ import { QueueFullError, createSemaphore, createSlotPool, type Semaphore, type S
 import { SNIFF_BYTES, isQuickTime, sniffMediaType } from "@/lib/media/sniff";
 import { streamToFile, type StreamFailure } from "@/lib/media/stream-to-file";
 import { isLiveEditor } from "@/lib/status-notices-media";
+import { NOTICE_PHOTO_MAX_BYTES } from "@/lib/status-notices-media-model";
 import {
   MAX_PENDING_PER_USER,
   MIN_FREE_BYTES,
@@ -50,7 +51,8 @@ import {
   unlinkQuiet,
 } from "@/lib/status-notices-media-store";
 
-export const NOTICE_UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
+/** The size cap, stated once in lib/status-notices-media-model.ts. */
+export const NOTICE_UPLOAD_MAX_BYTES = NOTICE_PHOTO_MAX_BYTES;
 export const UPLOAD_DEADLINE_MS = 50_000;
 export const UPLOAD_STALL_WINDOW_MS = 15_000;
 export const UPLOAD_STALL_MIN_BYTES = 16 * 1024;

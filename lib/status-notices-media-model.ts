@@ -22,6 +22,14 @@ export const MAX_MEDIA_PER_ENTRY = 4;
 /** Longest side a stored photo can have (the upload pipeline stores far less). */
 export const MAX_MEDIA_DIMENSION = 20_000;
 
+/**
+ * What a photo may be when it is uploaded. THE one definition: the upload route,
+ * the image converter and the admin composer all read these two from here.
+ */
+export const NOTICE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+export const NOTICE_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export type NoticePhotoType = (typeof NOTICE_PHOTO_TYPES)[number];
+
 export interface NoticeMedia {
   /** Server-made UUID: the only handle on the files. */
   id: string;

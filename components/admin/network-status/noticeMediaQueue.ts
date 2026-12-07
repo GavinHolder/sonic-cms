@@ -8,12 +8,17 @@
  * 2. At most one row is "uploading" (the server allows one upload per person).
  * 3. Only "ready" rows have a mediaId, and only those are sent (queueMediaIds),
  *    in the order shown.
- * 4. State is never mutated. An action that changes nothing returns the SAME
+ * 4. `baseline` is the photos the message had when its box OPENED (reset). What
+ *    is sent is decided against that (queueMediaIdsField), never against the
+ *    message as it is later: the list is reloaded in the background, and a
+ *    change made by someone else must neither be undone nor refused by a save
+ *    that did not touch photos.
+ * 5. State is never mutated. An action that changes nothing returns the SAME
  *    object, so a late answer for a removed row causes no re-render.
  */
 
 import { MAX_MEDIA_PER_ENTRY } from "@/lib/status-notices-media-model";
-import { LIMIT_REACHED_MESSAGE, precheckFile, type UploadSource } from "./noticeMediaRules";
+import { LIMIT_REACHED_MESSAGE, mediaIdsField, precheckFile, type UploadSource } from "./noticeMediaRules";
 
 export type PhotoStatus = "queued" | "uploading" | "ready" | "failed";
 
@@ -41,6 +46,8 @@ export interface PhotoQueue<F extends UploadSource = UploadSource> {
   items: ReadonlyArray<PhotoItem<F>>;
   /** A message about the whole list (the limit was reached), or null. */
   notice: string | null;
+  /** Ids of the photos the message had when its box opened, in order. [] for a new message. */
+  baseline: readonly string[];
 }
 
 export type QueueAction<F extends UploadSource = UploadSource> =
@@ -53,7 +60,7 @@ export type QueueAction<F extends UploadSource = UploadSource> =
   | { type: "retry"; key: string }
   | { type: "remove"; key: string };
 
-export const EMPTY_QUEUE: PhotoQueue<never> = { items: [], notice: null };
+export const EMPTY_QUEUE: PhotoQueue<never> = { items: [], notice: null, baseline: [] };
 
 const takesSlot = (item: PhotoItem): boolean => item.status !== "failed";
 const isPending = (item: PhotoItem): boolean => item.status === "queued" || item.status === "uploading";
@@ -73,6 +80,19 @@ export function queueMediaIds(queue: PhotoQueue): string[] {
   return queue.items.flatMap((item) => (item.status === "ready" && item.mediaId !== null ? [item.mediaId] : []));
 }
 
+/**
+ * The `mediaIds` part of the write request for this box, to spread into its
+ * body: nothing when the photos are as they were when the box opened.
+ */
+export function queueMediaIdsField(queue: PhotoQueue): { mediaIds?: string[] } {
+  return mediaIdsField(queue.baseline, queueMediaIds(queue));
+}
+
+/** Photos added in this box (uploaded or on their way) that are lost if it closes without posting. */
+export function unpostedCount(queue: PhotoQueue): number {
+  return queue.items.filter((item) => !item.existing && item.status !== "failed").length;
+}
+
 /** The row to upload next, or null while one is uploading or none waits. */
 export function nextQueued<F extends UploadSource>(queue: PhotoQueue<F>): PhotoItem<F> | null {
   if (queue.items.some((item) => item.status === "uploading")) return null;
@@ -81,8 +101,13 @@ export function nextQueued<F extends UploadSource>(queue: PhotoQueue<F>): PhotoI
 
 const existingKey = (id: string) => `existing:${id}`;
 
+/** The photos a message already has, as the box treats them: no repeats, at most MAX_MEDIA_PER_ENTRY. */
+function normaliseExisting(ids: readonly string[]): string[] {
+  return [...new Set(ids)].slice(0, MAX_MEDIA_PER_ENTRY);
+}
+
 function existingItems(ids: readonly string[]): PhotoItem<never>[] {
-  return [...new Set(ids)].slice(0, MAX_MEDIA_PER_ENTRY).map((id) => ({
+  return ids.map((id) => ({
     key: existingKey(id), name: "", size: null, status: "ready", progress: 100, mediaId: id, existing: true, error: null, retryable: false, file: null, preview: null,
   }));
 }
@@ -111,7 +136,7 @@ function addFiles<F extends UploadSource>(queue: PhotoQueue<F>, files: ReadonlyA
     }
   }
   if (added.length === 0 && !overflow) return queue;
-  return { items: dropOldRefusals([...queue.items, ...added]), notice: overflow ? LIMIT_REACHED_MESSAGE : null };
+  return { ...queue, items: dropOldRefusals([...queue.items, ...added]), notice: overflow ? LIMIT_REACHED_MESSAGE : null };
 }
 
 /** Change the row with this key when `when` holds for it; otherwise the same queue object. */
@@ -123,8 +148,10 @@ function patch<F extends UploadSource>(queue: PhotoQueue<F>, key: string, when: 
 
 export function queueReducer<F extends UploadSource>(queue: PhotoQueue<F>, action: QueueAction<F>): PhotoQueue<F> {
   switch (action.type) {
-    case "reset":
-      return { items: existingItems(action.existingIds), notice: null };
+    case "reset": {
+      const baseline = normaliseExisting(action.existingIds);
+      return { items: existingItems(baseline), notice: null, baseline };
+    }
     case "add":
       return addFiles(queue, action.files);
     case "start":
@@ -150,6 +177,6 @@ export function queueReducer<F extends UploadSource>(queue: PhotoQueue<F>, actio
     }
     case "remove":
       if (!queue.items.some((item) => item.key === action.key)) return queue;
-      return { items: queue.items.filter((item) => item.key !== action.key), notice: null };
+      return { ...queue, items: queue.items.filter((item) => item.key !== action.key), notice: null };
   }
 }

@@ -19,7 +19,8 @@ import { isoToLocalInput, localInputToIso, type NoticeSendResult } from "./notic
 import { activeRowTitle, isCurrentNotice, noticeMessageRows } from "./noticeTabs";
 import MediaPicker from "./MediaPicker";
 import NoticeMediaStrip from "./NoticeMediaStrip";
-import { mediaIdsField, waitingReason } from "./noticeMediaRules";
+import { useToast } from "@/components/admin/ToastProvider";
+import { waitingReason } from "./noticeMediaRules";
 import { useNoticeMediaUploads } from "./useNoticeMediaUploads";
 import styles from "./NoticeItem.module.css";
 
@@ -69,6 +70,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
   const [showEarlier, setShowEarlier] = useState(false);
   // The photos of the one message box that is open (Add update, or Edit of one message).
   const uploads = useNoticeMediaUploads();
+  const toast = useToast();
   const photosWaiting = waitingReason(uploads.pending);
 
   const base = `/api/status-notices/${encodeURIComponent(notice.id)}`;
@@ -87,7 +89,11 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
   const earlierId = `${uid}-earlier`;
 
   const mediaIdsOf = (entry: NoticeEntry) => (entry.media ?? []).map((m) => m.id);
+  // `photoIds` = the photos the message has now. The box remembers them from this moment
+  // (uploads.reset), so a later reload of the list cannot change what a save sends.
   const openMode = (next: Mode, prefill = "", photoIds: readonly string[] = []) => {
+    // Switching boxes is never blocked, but photos added to the box being left are not posted: say so.
+    if (mode.kind !== "none" && uploads.unposted > 0) toast.info("The photos you added were not posted and have been removed.");
     uploads.reset(photoIds);
     setText(prefill);
     setStart(isoToLocalInput(notice.scheduledStart));
@@ -109,7 +115,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
     if (uploads.pending > 0) return;
     setPosting(true);
     setPostError(null);
-    const result = await act("POST", `${base}/entries`, { text, ...mediaIdsField([], uploads.mediaIds) }, "Update posted.");
+    const result = await act("POST", `${base}/entries`, { text, ...uploads.mediaField }, "Update posted.");
     setPosting(false);
     if (result.ok) closeMode();
     else setPostError(result.message);
@@ -134,8 +140,8 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
             onSubmit={(event) => {
               event.preventDefault();
               if (uploads.pending > 0) return;
-              // Photos not touched = no `mediaIds` key, and the server keeps what the message has.
-              void finish(act("PATCH", `${base}/entries/${encodeURIComponent(entry.id)}`, { text, ...mediaIdsField(mediaIdsOf(entry), uploads.mediaIds) }, "Update corrected."));
+              // Photos not touched in this box = no `mediaIds` key, and the server keeps what the message has now.
+              void finish(act("PATCH", `${base}/entries/${encodeURIComponent(entry.id)}`, { text, ...uploads.mediaField }, "Update corrected."));
             }}
           >
             <label className="form-label small fw-semibold mt-1" htmlFor={`${uid}-edit`}>Correct this {label === null ? "message" : "update"}</label>
@@ -147,7 +153,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
             <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
               <button type="submit" className={`btn btn-sm btn-primary ${styles.touch}`} disabled={busy || text.trim() === "" || photosWaiting !== null}>Save</button>
               <button type="button" className={`btn btn-sm btn-outline-secondary ${styles.touch}`} onClick={closeMode}>Cancel</button>
-              {photosWaiting !== null && <span className={styles.composeHint} role="status">{photosWaiting}</span>}
+              {photosWaiting !== null && <span className={styles.composeHint}>{photosWaiting}</span>}
             </div>
           </form>
         ) : (
@@ -252,7 +258,7 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
             </p>
             <MediaPicker uploads={uploads} idBase={`${uid}-follow`} disabled={busy || posting} />
             {postError !== null && <div className="text-danger small" role="alert">{postError}</div>}
-            {photosWaiting !== null && <p className={styles.composeHint} role="status">{photosWaiting}</p>}
+            {photosWaiting !== null && <p className={styles.composeHint}>{photosWaiting}</p>}
             <div className="d-flex flex-wrap align-items-center gap-2">
               <button type="submit" className={`btn btn-primary ${styles.composeButton}`} disabled={busy || posting || text.trim() === "" || photosWaiting !== null}>
                 {posting && <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />}

@@ -21,8 +21,11 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from "react";
 import { uploadNoticeMedia } from "./noticeMediaClient";
-import { EMPTY_QUEUE, nextQueued, pendingCount, queueMediaIds, queueReducer, slotsLeft, type PhotoItem, type PhotoQueue, type QueueAction } from "./noticeMediaQueue";
-import { precheckFile } from "./noticeMediaRules";
+import {
+  EMPTY_QUEUE, nextQueued, pendingCount, queueMediaIdsField, queueReducer, slotsLeft, unpostedCount,
+  type PhotoItem, type PhotoQueue, type QueueAction,
+} from "./noticeMediaQueue";
+import { networkError, precheckFile } from "./noticeMediaRules";
 
 export interface NoticeMediaUploads {
   items: ReadonlyArray<PhotoItem<File>>;
@@ -33,8 +36,13 @@ export interface NoticeMediaUploads {
   /** How many more photos can be added. */
   slotsLeft: number;
   online: boolean;
-  /** Ids of the uploaded photos, in the order shown. */
-  mediaIds: string[];
+  /**
+   * To spread into the write request: `{ mediaIds }` in the order shown when the
+   * photos differ from what the message had WHEN THE BOX OPENED, otherwise `{}`.
+   */
+  mediaField: { mediaIds?: string[] };
+  /** Photos added in this box that are lost if it closes without posting. */
+  unposted: number;
   addFiles: (files: readonly File[]) => void;
   remove: (key: string) => void;
   retry: (key: string) => void;
@@ -77,11 +85,17 @@ export function useNoticeMediaUploads(): NoticeMediaUploads {
     const controller = new AbortController();
     controllers.current.set(key, controller);
     dispatch({ type: "start", key });
-    void uploadNoticeMedia(file, (percent) => dispatch({ type: "progress", key, percent }), controller.signal).then((result) => {
-      if (controllers.current.get(key) === controller) controllers.current.delete(key);
-      if (result.ok) dispatch({ type: "uploaded", key, mediaId: result.mediaId });
-      else if (result.aborted !== true) dispatch({ type: "failed", key, message: result.message, retryable: result.retryable });
-    });
+    uploadNoticeMedia(file, (percent) => dispatch({ type: "progress", key, percent }), controller.signal)
+      .then((result) => {
+        if (controllers.current.get(key) === controller) controllers.current.delete(key);
+        if (result.ok) dispatch({ type: "uploaded", key, mediaId: result.mediaId });
+        else if (result.aborted !== true) dispatch({ type: "failed", key, message: result.message, retryable: result.retryable });
+      })
+      .catch(() => {
+        // Not expected (the upload resolves), but a row must never stay "uploading": it would hold up every photo after it.
+        if (controllers.current.get(key) === controller) controllers.current.delete(key);
+        dispatch({ type: "failed", key, ...networkError(true) });
+      });
   }, [queue, online]);
 
   // Release previews no row shows any more.
@@ -136,7 +150,8 @@ export function useNoticeMediaUploads(): NoticeMediaUploads {
       pending: pendingCount(queue),
       slotsLeft: slotsLeft(queue),
       online,
-      mediaIds: queueMediaIds(queue),
+      mediaField: queueMediaIdsField(queue),
+      unposted: unpostedCount(queue),
       addFiles,
       remove,
       retry,

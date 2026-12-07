@@ -20,16 +20,18 @@
  */
 
 import sharp from "sharp";
+import type { NoticePhotoType } from "@/lib/status-notices-media-model";
 
 export const NOTICE_IMAGE_MAX_PIXELS = 40_000_000;
 export const NOTICE_IMAGE_FULL_PX = 2048;
 export const NOTICE_IMAGE_THUMB_PX = 480;
 export const IMAGE_TIMEOUT_SECONDS = 30;
 
-export type PhotoType = "image/jpeg" | "image/png" | "image/webp";
+/** The accepted types are listed once, in lib/status-notices-media-model.ts (NOTICE_PHOTO_TYPES). */
+export type PhotoType = NoticePhotoType;
 
 /** What sharp's metadata() calls each accepted type. */
-const DECODER_FORMAT: Readonly<Record<PhotoType, string>> = {
+export const DECODER_FORMAT: Readonly<Record<PhotoType, string>> = {
   "image/jpeg": "jpeg",
   "image/png": "png",
   "image/webp": "webp",

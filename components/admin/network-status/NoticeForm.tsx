@@ -21,7 +21,7 @@ import {
 import { fetchPlaceChoices, localInputToIso, type PlaceChoices } from "./noticeClient";
 import PlacePicker, { type PlaceGroup } from "./PlacePicker";
 import MediaPicker from "./MediaPicker";
-import { mediaIdsField, waitingReason } from "./noticeMediaRules";
+import { waitingReason } from "./noticeMediaRules";
 import { useNoticeMediaUploads } from "./useNoticeMediaUploads";
 
 interface NoticeFormProps {
@@ -148,7 +148,7 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
       text: draft.text,
       ...(isMaintenance ? { scheduledStart: localInputToIso(draft.start), scheduledEnd: localInputToIso(draft.end) } : {}),
       // No photos chosen = no `mediaIds` key: the request is what it always was.
-      ...mediaIdsField([], uploads.mediaIds),
+      ...uploads.mediaField,
     });
     if (posted) {
       setDraft(EMPTY);

@@ -10,17 +10,13 @@
  * 3. Text from the server is shown only for the two codes that carry two
  *    meanings, and only when it is a short sentence. Everything else is the
  *    copy written here.
- *
- * The size cap and the accepted types live in server-only modules
- * (lib/status-notices-media-upload.ts, lib/media/image.ts) that a browser bundle
- * cannot import. They are stated once more here and
- * __tests__/unit/lib/admin-notice-media.test.ts fails if the two ever differ.
+ * 4. The size cap, the accepted types and the photos-per-message limit are not
+ *    stated here: they come from lib/status-notices-media-model.ts, the same
+ *    place the server reads them.
  */
 
-import { MAX_MEDIA_PER_ENTRY, isNoticeMediaId, sameMediaIds } from "@/lib/status-notices-media-model";
+import { MAX_MEDIA_PER_ENTRY, NOTICE_PHOTO_MAX_BYTES, NOTICE_PHOTO_TYPES, isNoticeMediaId, sameMediaIds } from "@/lib/status-notices-media-model";
 
-export const NOTICE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
-export const NOTICE_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 /** The `accept` of the file input. */
 export const NOTICE_PHOTO_ACCEPT = NOTICE_PHOTO_TYPES.join(",");
 const PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "webp"] as const;
@@ -95,7 +91,8 @@ const BY_CODE: Readonly<Record<string, UploadError>> = {
   BAD_NAME: { message: COPY.badName, retryable: false },
   TOO_LARGE: { message: COPY.tooLarge, retryable: false },
   RATE_LIMITED: { message: COPY.rateLimited, retryable: true },
-  QUOTA: { message: COPY.quota, retryable: true },
+  // Neither the daily limit nor "too many photos waiting to be posted" clears by sending the file again.
+  QUOTA: { message: COPY.quota, retryable: false },
   STORAGE_FULL: { message: COPY.storageFull, retryable: true },
   BUSY: { message: COPY.busy, retryable: true },
   UPLOAD_TIMEOUT: { message: COPY.timeout, retryable: true },
@@ -157,6 +154,25 @@ export function readUploadOutcome(status: number, body: unknown): UploadOutcome 
  */
 export function mediaIdsField(before: readonly string[], now: readonly string[]): { mediaIds?: string[] } {
   return sameMediaIds(before, now) ? {} : { mediaIds: [...now] };
+}
+
+/** Longest name sent with a photo, in characters. Well inside what the server accepts once encoded. */
+const UPLOAD_NAME_MAX_CHARS = 200;
+// A whole pair first, so only a half on its own is left for the second alternative. (No lookbehind: older Safari cannot parse one.)
+const PAIR_OR_HALF = /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g;
+
+/**
+ * The value of the X-Upload-Name header for this file name. Never throws: half
+ * a character in a name (which encodeURIComponent refuses) becomes U+FFFD, and
+ * a name that still cannot be encoded is sent as "photo".
+ */
+export function uploadNameHeader(name: string): string {
+  const short = Array.from(name.replace(PAIR_OR_HALF, (match) => (match.length === 2 ? match : "�"))).slice(0, UPLOAD_NAME_MAX_CHARS).join("");
+  try {
+    return encodeURIComponent(short);
+  } catch {
+    return "photo";
+  }
 }
 
 /** "340 KB", "2.1 MB". */
