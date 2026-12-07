@@ -1,11 +1,11 @@
 {
-  "version": "1.90.0",
+  "version": "1.91.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-07",
   "changelog": {
     "features": [
-      "Admin: photos can be added to a network status notice, an update and a corrected message (JPG, PNG or WebP, up to 8 MB each, up to 4 per message), with upload progress, Retry and Remove",
-      "Admin: photos on a posted message show as thumbnails under it in the notice thread and open full size in a new tab"
+      "Public status page: photos on a status message show as small thumbnails under the message",
+      "Public status page: pressing a thumbnail opens the photo in an in-page viewer with Previous, Next, a counter and Close (arrow keys, Escape, swipe and a click outside also work)"
     ],
     "bugfixes": [],
     "breaking": []
