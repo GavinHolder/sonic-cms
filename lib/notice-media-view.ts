@@ -14,6 +14,10 @@
  *    was given: viewerReduce and viewerSync never return an index outside it.
  * 3. With one photo there is nothing to step to: keys, swipes and step actions
  *    leave the viewer where it is.
+ * 4. A failed photo is asked for again at most ONCE (photosDueRetry): a photo
+ *    that was really removed is never requested over and over.
+ * 5. A touch gesture that ever had more than one finger down is a zoom, never a
+ *    step (touchGestureStart / touchGestureEnd).
  */
 
 import type { StatusCardThread } from "@/lib/network-status";
@@ -39,7 +43,8 @@ export function photoCounter(index: number, total: number): string {
 export type PhotoLoad = "loading" | "ready" | "failed";
 
 export const PHOTO_LOADING = "Loading photo…";
-export const PHOTO_UNAVAILABLE = "This photo is no longer available.";
+/** Neutral on purpose: a photo that was removed and a network error look the same from here. */
+export const PHOTO_UNAVAILABLE = "This photo could not be loaded.";
 
 /** What a screen reader hears when the viewer moves to a photo, or the photo turns out to be gone. */
 export function viewerAnnouncement(index: number, total: number, load: PhotoLoad): string {
@@ -60,9 +65,35 @@ export function visiblePhotos<M extends { id: string }>(media: readonly M[] | un
 }
 
 /**
+ * The failed photos that have not had their one automatic retry yet. A tile can
+ * fail because the connection dropped for a moment, not only because the photo
+ * was removed, so each gets a single second try.
+ */
+export function photosDueRetry(failed: ReadonlySet<string>, retried: ReadonlySet<string>): string[] {
+  return [...failed].filter((id) => !retried.has(id));
+}
+
+/** `before` without `ids`. The same set when none of them was in it. */
+export function withoutFailedPhotos(before: ReadonlySet<string>, ids: readonly string[]): ReadonlySet<string> {
+  if (!ids.some((id) => before.has(id))) return before;
+  return new Set([...before].filter((id) => !ids.includes(id)));
+}
+
+/**
+ * Where focus goes when the viewer goes away: the tile it was opened from while
+ * that is still on the page, otherwise the first tile, otherwise nowhere.
+ */
+export function focusBackTarget<E extends { isConnected: boolean }>(opener: E | undefined, first: E | undefined): E | null {
+  if (opener?.isConnected) return opener;
+  return first?.isConnected ? first : null;
+}
+
+/**
  * True for an <img> the browser has finished with and could not show. An image
  * can fail before the page's scripts are running, and then no error event is
- * ever seen: this is how such a tile is found afterwards.
+ * ever seen: this is how such a tile is found afterwards. It is a hint, not a
+ * verdict (a lazy image may read the same before it has started): the caller
+ * restarts the load and waits for a real error event.
  */
 export function imageBroken(image: { complete: boolean; naturalWidth: number }): boolean {
   return image.complete && image.naturalWidth === 0;
@@ -134,4 +165,39 @@ export function swipeStep(dx: number, dy: number, total: number): 1 | -1 | 0 {
   if (total <= 1 || !Number.isFinite(dx) || !Number.isFinite(dy)) return 0;
   if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return 0;
   return dx < 0 ? 1 : -1;
+}
+
+/** A touch gesture in the viewer, from the first finger down until the last one lifts. */
+export interface TouchGesture {
+  x: number;
+  y: number;
+  /** More than one finger was down at some point: a zoom, not a swipe. */
+  multi: boolean;
+}
+
+interface TouchPoint {
+  clientX: number;
+  clientY: number;
+}
+
+/** The gesture after fingers land. `touches` are all the fingers down now. */
+export function touchGestureStart(before: TouchGesture | null, touches: ArrayLike<TouchPoint>): TouchGesture | null {
+  if (touches.length === 0) return before;
+  if (touches.length > 1) return { x: before?.x ?? touches[0].clientX, y: before?.y ?? touches[0].clientY, multi: true };
+  return before ?? { x: touches[0].clientX, y: touches[0].clientY, multi: false };
+}
+
+/**
+ * The gesture after a finger lifts, and the step it asks for. Nothing is
+ * decided while a finger is still down (`remaining` > 0).
+ */
+export function touchGestureEnd(
+  gesture: TouchGesture | null,
+  remaining: number,
+  end: TouchPoint | undefined,
+  total: number,
+): { gesture: TouchGesture | null; step: 1 | -1 | 0 } {
+  if (gesture !== null && remaining > 0) return { gesture, step: 0 };
+  if (gesture === null || gesture.multi || end === undefined) return { gesture: null, step: 0 };
+  return { gesture: null, step: swipeStep(end.clientX - gesture.x, end.clientY - gesture.y, total) };
 }

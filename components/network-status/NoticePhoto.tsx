@@ -26,18 +26,27 @@ interface NoticePhotoProps {
  *
  * FAILURE MODES:
  * - The photo fails before the page's scripts run, so no error event is seen ->
- *   checked once the image is on the page (imageBroken).
+ *   an image that looks broken once it is on the page (imageBroken) has its
+ *   load started again, ONCE per mount, so a real failure arrives as a real
+ *   error event. It is never reported as failed from the look alone: a lazy
+ *   image that has not started could look the same, and would vanish.
  * - The photo was already loaded from the cache, so no load event is seen ->
  *   the same check reports it as shown.
  */
 export default function NoticePhoto({ src, alt, width, height, className, lazy = true, onFailed, onShown }: NoticePhotoProps) {
   const ref = useRef<HTMLImageElement>(null);
+  const restarted = useRef(false);
   useEffect(() => {
     const image = ref.current;
     if (image === null) return;
-    if (imageBroken(image)) onFailed();
-    else if (image.complete) onShown?.();
-  }, [src, onFailed, onShown]);
+    if (imageBroken(image)) {
+      if (restarted.current) return;
+      restarted.current = true;
+      image.src = src;
+    } else if (image.complete) {
+      onShown?.();
+    }
+  }, [src, onShown]);
 
   return (
     // eslint-disable-next-line @next/next/no-img-element

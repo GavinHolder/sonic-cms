@@ -1,11 +1,15 @@
 import { describe, it, expect } from "vitest";
 import {
   PHOTO_UNAVAILABLE,
+  focusBackTarget,
   imageBroken,
   openPhotoLabel,
   photoAlt,
   photoCounter,
+  photosDueRetry,
   swipeStep,
+  touchGestureEnd,
+  touchGestureStart,
   threadRowMedia,
   viewerAnnouncement,
   viewerKeyStep,
@@ -13,6 +17,7 @@ import {
   viewerSync,
   visiblePhotos,
   withFailedPhoto,
+  withoutFailedPhotos,
 } from "@/lib/notice-media-view";
 import { lockPageScroll } from "@/lib/page-scroll-lock";
 import { photoAlt as adminPhotoAlt } from "@/components/admin/network-status/noticeMediaRules";
@@ -208,5 +213,95 @@ describe("page scroll lock", () => {
     body.style.overflow = "hidden"; // someone else locked it afterwards
     unlock();
     expect(body.style.overflow).toBe("hidden");
+  });
+});
+
+describe("review fixes", () => {
+  it("words a failed photo neutrally: a removal and a network error look the same", () => {
+    expect(PHOTO_UNAVAILABLE).toBe("This photo could not be loaded.");
+  });
+
+  describe("one automatic retry per failed photo", () => {
+    it("is due for a failed photo that was not retried yet, in a stable order", () => {
+      expect(photosDueRetry(new Set(["b", "a"]), new Set())).toEqual(["b", "a"]);
+      expect(photosDueRetry(new Set(["a", "b"]), new Set(["a"]))).toEqual(["b"]);
+    });
+
+    it("is never due twice, and never for a photo that did not fail", () => {
+      expect(photosDueRetry(new Set(["a"]), new Set(["a"]))).toEqual([]);
+      expect(photosDueRetry(new Set(), new Set(["a"]))).toEqual([]);
+    });
+
+    it("clears the failed mark of the photos being retried, without changing the set it was given", () => {
+      const before: ReadonlySet<string> = new Set(["a", "b", "c"]);
+      expect([...withoutFailedPhotos(before, ["a", "c"])]).toEqual(["b"]);
+      expect([...before]).toEqual(["a", "b", "c"]);
+      expect(withoutFailedPhotos(before, [])).toBe(before);
+      expect(withoutFailedPhotos(before, ["zz"])).toBe(before);
+    });
+
+    it("a photo that fails again after its retry stays hidden", () => {
+      const retried = new Set<string>();
+      let failed = withFailedPhoto(new Set(), "a");
+      const due = photosDueRetry(failed, retried);
+      due.forEach((id) => retried.add(id));
+      failed = withoutFailedPhotos(failed, due);
+      expect(visiblePhotos([{ id: "a" }], failed)).toHaveLength(1);
+      failed = withFailedPhoto(failed, "a");
+      expect(photosDueRetry(failed, retried)).toEqual([]);
+      expect(visiblePhotos([{ id: "a" }], failed)).toEqual([]);
+    });
+  });
+
+  describe("touch gestures in the viewer", () => {
+    const one = (x: number, y: number) => [{ clientX: x, clientY: y }];
+    const two = [{ clientX: 10, clientY: 10 }, { clientX: 200, clientY: 200 }];
+
+    it("one finger moving sideways steps when it lifts", () => {
+      const gesture = touchGestureStart(null, one(200, 100));
+      expect(touchGestureEnd(gesture, 0, { clientX: 100, clientY: 104 }, 4)).toEqual({ gesture: null, step: 1 });
+      expect(touchGestureEnd(touchGestureStart(null, one(100, 100)), 0, { clientX: 200, clientY: 100 }, 4)).toEqual({ gesture: null, step: -1 });
+    });
+
+    it("a second finger at any point makes it a zoom, never a step", () => {
+      // The second finger lands after the first.
+      const pinch = touchGestureStart(touchGestureStart(null, one(200, 100)), two);
+      // One finger lifts: the gesture is still going, and still not a swipe.
+      const still = touchGestureEnd(pinch, 1, { clientX: 20, clientY: 100 }, 4);
+      expect(still.step).toBe(0);
+      expect(still.gesture).not.toBeNull();
+      // The last finger lifts far to the left: no step.
+      expect(touchGestureEnd(still.gesture, 0, { clientX: 20, clientY: 100 }, 4)).toEqual({ gesture: null, step: 0 });
+      // Both fingers land at once.
+      expect(touchGestureEnd(touchGestureStart(null, two), 0, { clientX: -500, clientY: 10 }, 4)).toEqual({ gesture: null, step: 0 });
+    });
+
+    it("the next one-finger gesture after a zoom is a swipe again", () => {
+      const ended = touchGestureEnd(touchGestureStart(null, two), 0, { clientX: 0, clientY: 0 }, 4);
+      expect(touchGestureEnd(touchGestureStart(ended.gesture, one(200, 100)), 0, { clientX: 100, clientY: 100 }, 4).step).toBe(1);
+    });
+
+    it("an end with no start, or no end point, is nothing", () => {
+      expect(touchGestureEnd(null, 0, { clientX: 0, clientY: 0 }, 4)).toEqual({ gesture: null, step: 0 });
+      expect(touchGestureEnd(touchGestureStart(null, one(200, 100)), 0, undefined, 4)).toEqual({ gesture: null, step: 0 });
+      expect(touchGestureStart(null, [])).toBeNull();
+    });
+  });
+
+  describe("where focus goes when the viewer goes away", () => {
+    const on = { isConnected: true };
+    const off = { isConnected: false };
+
+    it("back to the tile that opened it while that is on the page", () => {
+      expect(focusBackTarget(on, on)).toBe(on);
+    });
+
+    it("to the first tile when the opener is gone, and nowhere when both are", () => {
+      const first = { isConnected: true };
+      expect(focusBackTarget(off, first)).toBe(first);
+      expect(focusBackTarget(undefined, first)).toBe(first);
+      expect(focusBackTarget(off, off)).toBeNull();
+      expect(focusBackTarget(undefined, undefined)).toBeNull();
+    });
   });
 });

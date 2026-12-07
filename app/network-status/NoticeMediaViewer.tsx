@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type TouchEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
 import NoticePhoto from "@/components/network-status/NoticePhoto";
 import {
   PHOTO_LOADING,
   PHOTO_UNAVAILABLE,
   photoAlt,
   photoCounter,
-  swipeStep,
+  touchGestureEnd,
+  touchGestureStart,
   viewerAnnouncement,
   viewerKeyStep,
   type PhotoLoad,
+  type TouchGesture,
 } from "@/lib/notice-media-view";
 import { lockPageScroll } from "@/lib/page-scroll-lock";
 import type { PublicNoticeMedia } from "@/lib/status-notices-media-model";
@@ -28,6 +30,12 @@ interface NoticeMediaViewerProps {
   onStep: (delta: 1 | -1) => void;
   /** Called once the viewer has closed. The opener takes the focus back there. */
   onClose: () => void;
+  /**
+   * Called when the viewer leaves the page, closed or not (a refresh can take
+   * it away while it is open). Puts the focus somewhere sensible; harmless to
+   * call after onClose already did.
+   */
+  onGone: () => void;
 }
 
 /**
@@ -48,17 +56,27 @@ interface NoticeMediaViewerProps {
  * prefers-reduced-motion.
  *
  * FAILURE MODES:
- * - The photo was removed (404) -> "This photo is no longer available." in its
+ * - The photo cannot be loaded (removed, or the connection dropped; the two
+ *   cannot be told apart here) -> "This photo could not be loaded." in its
  *   place, also announced; Previous, Next and Close keep working.
+ * - Text is drag-selected from inside the panel and the button is let go over
+ *   the veil -> not a click on the veil: it closes only when the press started
+ *   on the veil too.
+ * - Two fingers on the photo (zoom) -> never a step (touchGestureEnd).
  * - Slow connection -> "Loading photo…" in the reserved box until it arrives.
  * - The effect runs twice (React strict mode) -> showModal is only called on a
  *   dialog that is not open yet, and the dialog is never closed from cleanup
  *   (that would fire "close" and shut a viewer that was just opened).
  */
-export default function NoticeMediaViewer({ photo, index, total, onStep, onClose }: NoticeMediaViewerProps) {
+export default function NoticeMediaViewer({ photo, index, total, onStep, onClose, onGone }: NoticeMediaViewerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const gesture = useRef<TouchGesture | null>(null);
+  const pressedOnVeil = useRef(false);
+  const gone = useRef(onGone);
+  useEffect(() => {
+    gone.current = onGone;
+  });
   const counterId = useId();
   // Remembered with the photo it belongs to: stepping to another photo starts at "loading" again.
   const [loaded, setLoaded] = useState<{ id: string; load: PhotoLoad }>({ id: photo.id, load: "loading" });
@@ -71,7 +89,11 @@ export default function NoticeMediaViewer({ photo, index, total, onStep, onClose
     if (dialog === null) return;
     if (!dialog.open) dialog.showModal();
     closeRef.current?.focus();
-    return lockPageScroll(document);
+    const unlock = lockPageScroll(document);
+    return () => {
+      unlock();
+      gone.current();
+    };
   }, []);
 
   const close = () => dialogRef.current?.close();
@@ -81,21 +103,25 @@ export default function NoticeMediaViewer({ photo, index, total, onStep, onClose
     event.preventDefault();
     onStep(step);
   };
-  // The dialog itself is the veil around the panel: a click that lands on it, and not in the panel, closes.
+  // The dialog itself is the veil around the panel. It closes on a click that both started and ended on it.
+  const onVeilPointerDown = (event: PointerEvent<HTMLDialogElement>) => {
+    pressedOnVeil.current = event.target === event.currentTarget;
+  };
   const onVeilClick = (event: MouseEvent<HTMLDialogElement>) => {
-    if (event.target === event.currentTarget) close();
+    const onVeil = pressedOnVeil.current && event.target === event.currentTarget;
+    pressedOnVeil.current = false;
+    if (onVeil) close();
   };
   const onTouchStart = (event: TouchEvent<HTMLDivElement>) => {
-    const touch = event.touches.length === 1 ? event.touches[0] : null;
-    touchStart.current = touch === null ? null : { x: touch.clientX, y: touch.clientY };
+    gesture.current = touchGestureStart(gesture.current, event.touches);
   };
   const onTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
-    const start = touchStart.current;
-    const touch = event.changedTouches[0];
-    touchStart.current = null;
-    if (start === null || touch === undefined) return;
-    const step = swipeStep(touch.clientX - start.x, touch.clientY - start.y, total);
-    if (step !== 0) onStep(step);
+    const ended = touchGestureEnd(gesture.current, event.touches.length, event.changedTouches[0], total);
+    gesture.current = ended.gesture;
+    if (ended.step !== 0) onStep(ended.step);
+  };
+  const onTouchCancel = () => {
+    gesture.current = null;
   };
 
   return (
@@ -105,11 +131,12 @@ export default function NoticeMediaViewer({ photo, index, total, onStep, onClose
       aria-label="Photo viewer"
       aria-describedby={counterId}
       onClose={onClose}
+      onPointerDown={onVeilPointerDown}
       onClick={onVeilClick}
       onKeyDown={onKeyDown}
     >
       <div className={styles.panel}>
-        <div className={styles.stage} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+        <div className={styles.stage} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}>
           {load !== "ready" && <p className={styles.note}>{load === "failed" ? PHOTO_UNAVAILABLE : PHOTO_LOADING}</p>}
           {load !== "failed" && (
             <NoticePhoto

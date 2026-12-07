@@ -132,7 +132,7 @@ describe("photo viewer markup", () => {
   const ID = "44444444-4444-4444-8444-444444444444";
   const draw = (index: number, total: number): string =>
     renderToStaticMarkup(createElement(NoticeMediaViewer, {
-      photo: { id: ID, kind: "image", width: 1600, height: 1200 }, index, total, onStep: () => undefined, onClose: () => undefined,
+      photo: { id: ID, kind: "image", width: 1600, height: 1200 }, index, total, onStep: () => undefined, onClose: () => undefined, onGone: () => undefined,
     }));
 
   it("is a labelled dialog that shows the full photo in its own shape, with a counter that is also announced", () => {

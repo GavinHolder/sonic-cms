@@ -23,12 +23,13 @@
   padding: 0;
   overflow: hidden;
   background: var(--ns-head);
-  border: 1px solid var(--ns-line);
+  /* --ns-muted is about 7:1 on the card (--ns-line is under the 3:1 a control's edge needs). */
+  border: 1px solid var(--ns-muted);
   border-radius: 10px;
   cursor: zoom-in;
 }
 .thumb:hover { border-color: var(--ns-text); }
-.thumb:active { border-color: var(--ns-muted); }
+.thumb:active { border-color: var(--ns-link); }
 .thumb:focus-visible {
   outline: 3px solid var(--ns-link);
   outline-offset: 2px;
@@ -95,7 +96,8 @@
   min-height: 120px;
   aspect-ratio: 4 / 3;
   background: var(--ns-head, #eceff5);
-  touch-action: pan-y;
+  /* Zooming the photo with two fingers stays possible; a zoom never steps (touchGestureEnd). */
+  touch-action: pan-y pinch-zoom;
 }
 .full {
   position: absolute;
@@ -107,7 +109,7 @@
   object-fit: contain;
 }
 .fullPending { opacity: 0; }
-/* "Loading photo…" / "This photo is no longer available." */
+/* "Loading photo…" / "This photo could not be loaded." */
 .note {
   position: absolute;
   inset: 0;

@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Visitors now see the photos staff added to a status message: a row of small thumbnails under the message, in current incidents, maintenance and resolved history.
 - Pressing a thumbnail opens the photo in a viewer on the same page: Previous and Next through that message's photos, a "Photo 2 of 4" counter and Close. The arrow keys, Escape, a swipe on a touch screen and a click outside the photo work too. Focus goes back to the thumbnail when the viewer closes, and the page behind does not scroll while it is open.
-- If a photo was removed after the page loaded, its thumbnail disappears quietly; in the viewer it reads "This photo is no longer available."
+- If a photo was removed after the page loaded, or cannot be loaded, its thumbnail disappears quietly and is tried once more half a minute later; in the viewer it reads "This photo could not be loaded."
 
 ### Notes
 - A status page without photos renders exactly the markup it did before (guarded by a golden test).
