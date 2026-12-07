@@ -30,7 +30,7 @@
 let refreshInFlight: Promise<boolean> | null = null;
 
 /** Refresh the session cookie once, however many callers ask at the same time. */
-function refreshSession(): Promise<boolean> {
+export function refreshSession(): Promise<boolean> {
   if (!refreshInFlight) {
     refreshInFlight = fetch("/api/auth/refresh", { method: "POST", credentials: "include" })
       .then((res) => res.ok)
