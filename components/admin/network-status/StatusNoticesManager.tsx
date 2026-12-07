@@ -1,15 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useToast } from "@/components/admin/ToastProvider";
 import { useConfirm } from "@/components/admin/ConfirmProvider";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
-import { maintenancePhase, parseStoredNotices, type Notice } from "@/lib/status-notices";
+import { parseStoredNotices, type Notice } from "@/lib/status-notices";
+import ActiveNotices from "./ActiveNotices";
 import ClosingMessageModal from "./ClosingMessageModal";
 import NoticeForm from "./NoticeForm";
-import NoticeItem, { type NoticeAct } from "./NoticeItem";
+import type { NoticeAct } from "./NoticeItem";
+import NoticeTabList, { noticePanelId, noticeTabId } from "./NoticeTabList";
+import UpdateHistory from "./UpdateHistory";
 import { sendNotice } from "./noticeClient";
+import { activeNotices, type NoticeTab } from "./noticeTabs";
+import { useNoticeTab } from "./useNoticeTab";
+import styles from "./NoticeTabs.module.css";
 
 type Load =
   | { state: "loading" }
@@ -34,8 +39,11 @@ async function fetchNotices(): Promise<Load> {
 
 /**
  * Admin → Network Status Updates: post, add updates to, close, reopen and delete the
- * staff-written notices shown on the public status page. Must be rendered inside
- * AdminLayout (for toasts).
+ * staff-written notices shown on the public status page, on three tabs that never
+ * mix: New notice (the form), Active (the open notices, one line each) and
+ * Resolved & history (everything ever posted; closed notices are reopened or
+ * deleted from there). The tab is kept in the address (?tab=…). Must be rendered
+ * inside AdminLayout (for toasts).
  */
 export default function StatusNoticesManager() {
   const toast = useToast();
@@ -43,6 +51,12 @@ export default function StatusNoticesManager() {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState<Notice | null>(null);
+  const [tab, selectTab] = useNoticeTab();
+  // Counts the changes saved from this screen, so the history reads again after each one.
+  const [version, setVersion] = useState(0);
+  // The history loads when its tab is first opened, then keeps its page and filters while other tabs are used.
+  const [historyOpened, setHistoryOpened] = useState(false);
+  if (tab === "history" && !historyOpened) setHistoryOpened(true);
 
   // A list already on screen is never thrown away by a failed refresh: it is kept
   // and marked stale ("saved" = a change went through but could not be re-read).
@@ -87,6 +101,7 @@ export default function StatusNoticesManager() {
     const result = await sendNotice(method, path, body);
     if (result.ok) {
       toast.success(done);
+      setVersion((n) => n + 1);
       await reload("saved");
     } else {
       toast.error(result.message);
@@ -105,75 +120,90 @@ export default function StatusNoticesManager() {
     if (yes) await act("DELETE", `/api/status-notices/${encodeURIComponent(notice.id)}`, undefined, "Update deleted.");
   };
 
-  if (load.state === "loading") {
-    return (
+  const ready = load.state === "ready" ? load : null;
+  const current = ready === null ? [] : activeNotices(ready.notices, ready.now);
+
+  // The form and the Active list come from one request, so they share its loading and failed states.
+  const listState =
+    load.state === "loading" ? (
       <div className="d-flex align-items-center gap-2 text-muted py-4" role="status">
         <span className="spinner-border spinner-border-sm" aria-hidden="true" />
         Loading updates…
       </div>
-    );
-  }
-
-  if (load.state === "error") {
-    return (
+    ) : load.state === "error" ? (
       <div className="alert alert-danger d-flex flex-wrap align-items-center gap-3" role="alert">
         <span>The updates could not be loaded.</span>
-        <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => { setLoad({ state: "loading" }); void reload("background"); }}>Try again</button>
+        <button type="button" className={`btn btn-sm btn-outline-danger ${styles.button}`} onClick={() => { setLoad({ state: "loading" }); void reload("background"); }}>Try again</button>
       </div>
-    );
-  }
+    ) : null;
 
-  const { notices, services, now, stale } = load;
-  const isCurrent = (n: Notice) => n.status === "open" && !(n.category === "maintenance" && maintenancePhase(n, now) === "completed");
-  const current = notices.filter(isCurrent);
-  const past = notices.filter((n) => !isCurrent(n));
-  const item = (notice: Notice) => (
-    <NoticeItem key={notice.id} notice={notice} now={now} busy={busy} act={act} onClose={setClosing} onDelete={(n) => void remove(n)} />
+  const stale = ready !== null && ready.stale !== null && (
+    <div className="alert alert-warning d-flex flex-wrap align-items-center gap-3" role="alert">
+      <span>
+        {ready.stale === "saved"
+          ? "Saved, but the list could not be refreshed. Reload the page."
+          : "The list could not be refreshed, so it may be out of date."}
+      </span>
+      <button type="button" className={`btn btn-sm btn-outline-secondary ${styles.button}`} disabled={busy} onClick={() => void reload("background")}>Try again</button>
+    </div>
   );
 
+  const panel = (name: NoticeTab) => ({ role: "tabpanel", id: noticePanelId(name), "aria-labelledby": noticeTabId(name), hidden: tab !== name }) as const;
+
   return (
-    <div className="row g-4">
-      {stale !== null && (
-        <div className="col-12">
-          <div className="alert alert-warning d-flex flex-wrap align-items-center gap-3 mb-0" role="alert">
-            <span>
-              {stale === "saved"
-                ? "Saved, but the list could not be refreshed. Reload the page."
-                : "The list could not be refreshed, so it may be out of date."}
-            </span>
-            <button type="button" className="btn btn-sm btn-outline-secondary" disabled={busy} onClick={() => void reload("background")}>Try again</button>
+    <div>
+      <NoticeTabList selected={tab} activeCount={ready === null ? null : current.length} onSelect={selectTab} />
+
+      {/* Kept in the page while another tab shows, so a half-written notice is never lost. */}
+      <div {...panel("new")}>
+        {listState}
+        {ready !== null && (
+          <div className={styles.panelNarrow}>
+            {stale}
+            <NoticeForm
+              services={ready.services}
+              busy={busy}
+              onPost={async (body) => {
+                const posted = (await act("POST", "/api/status-notices", body, "Update posted.")).ok;
+                if (posted) selectTab("active");
+                return posted;
+              }}
+            />
+            {ready.services.length === 0 && (
+              <p className="small text-muted mt-2 mb-0">
+                No services are listed yet. They come from the status feed, plus any extra services set under Content → Navbar → Network Status Indicator.
+              </p>
+            )}
           </div>
-        </div>
-      )}
-      <div className="col-12 col-xl-5">
-        <NoticeForm
-          services={services}
-          busy={busy}
-          onPost={async (body) => (await act("POST", "/api/status-notices", body, "Update posted.")).ok}
-        />
-        {services.length === 0 && (
-          <p className="small text-muted mt-2 mb-0">
-            No services are listed yet. They come from the status feed, plus any extra services set under Content → Navbar → Network Status Indicator.
-          </p>
         )}
       </div>
 
-      <div className="col-12 col-xl-7">
-        <h2 className="h6">Open ({current.length})</h2>
-        {current.length === 0 ? (
-          <p className="text-muted">{notices.length === 0 ? "No updates posted yet." : "No open updates."}</p>
-        ) : (
-          <ul className="list-unstyled mb-4">{current.map(item)}</ul>
-        )}
-
-        {past.length > 0 && (
+      <div {...panel("active")}>
+        {listState}
+        {ready !== null && (
           <>
-            <h2 className="h6 mt-4">Resolved ({past.length})</h2>
-            <p className="small text-muted">
-              Visitors see resolved updates for a set number of days (Content → Navbar → Network Status Indicator).
-              Everything ever posted stays in <Link href="/admin/content/network-status/history">Update history</Link>.
+            {stale}
+            <ActiveNotices
+              notices={current}
+              now={ready.now}
+              busy={busy}
+              act={act}
+              onClose={setClosing}
+              onDelete={(n) => void remove(n)}
+              onNew={() => selectTab("new")}
+            />
+          </>
+        )}
+      </div>
+
+      <div {...panel("history")}>
+        {historyOpened && (
+          <>
+            <p className={styles.note}>
+              Visitors see a resolved notice for a set number of days (Content → Navbar → Network Status Indicator). Everything ever posted
+              stays here, removed notices included. Open a timeline to reopen or delete a notice.
             </p>
-            <ul className="list-unstyled mb-0">{past.map(item)}</ul>
+            <UpdateHistory version={version} actions={{ busy, act, onClose: setClosing, onDelete: (n) => void remove(n) }} />
           </>
         )}
       </div>

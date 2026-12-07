@@ -7,6 +7,7 @@ import { NOTICE_CATEGORIES, NOTICE_CATEGORY_LABELS, type NoticeCategory } from "
 import { MONTH_KEY, dayLabel, durationLabel, monthLabel, pageNumbers, pageRangeLabel } from "@/lib/status-history";
 import type { HistoryNoticeRow } from "@/lib/status-history-server";
 import { formatLocalTime } from "@/components/network-status/LocalTime";
+import type { Notice } from "@/lib/status-notices";
 import NoticeItem, { type NoticeAct } from "./NoticeItem";
 import { NO_FILTERS, fetchHistory, fetchTimeline, hasFilters, historyUrl, type HistoryAnswer, type HistoryFilters, type TimelineAnswer } from "./historyClient";
 import styles from "./UpdateHistory.module.css";
@@ -19,19 +20,35 @@ type Load = { state: "loading" } | { state: "error"; message: string } | { state
 type Result = { key: string; load: Exclude<Load, { state: "loading" }> };
 type Timeline = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; timeline: TimelineAnswer };
 
-// The history only reads: the thread is drawn read-only, so nothing can call these.
+// Without `actions` the history only reads: the thread is drawn read-only, so nothing can call these.
 const noAct: NoticeAct = async () => ({ ok: false, message: "" });
 const nothing = () => undefined;
+
+/** What makes the opened timelines editable: the same handlers the Active tab gives its notices. */
+export interface HistoryActions {
+  busy: boolean;
+  act: NoticeAct;
+  onClose: (notice: Notice) => void;
+  onDelete: (notice: Notice) => void;
+}
+
+interface UpdateHistoryProps {
+  /** Given on the Network Status Updates screen. Left out, the history is read-only. A removed notice is always read-only. */
+  actions?: HistoryActions;
+  /** Goes up whenever a notice was changed elsewhere on the screen: the page and the open timelines are read again. */
+  version?: number;
+}
 
 interface RowProps {
   row: HistoryNoticeRow;
   now: number;
   timeline: Timeline | undefined;
+  actions: HistoryActions | undefined;
   onToggle: () => void;
 }
 
 /** One update in the list: when, what, how it ended, who posted it; its full timeline opens underneath. */
-function HistoryRow({ row, now, timeline, onToggle }: RowProps) {
+function HistoryRow({ row, now, timeline, actions, onToggle }: RowProps) {
   const panelId = useId();
   const open = timeline !== undefined;
   return (
@@ -72,9 +89,17 @@ function HistoryRow({ row, now, timeline, onToggle }: RowProps) {
                 this update; it is kept here as a record.
               </p>
             )}
-            {/* The same thread the updates screen shows (NoticeItem), without its actions. */}
+            {/* The same thread the Active tab shows (NoticeItem); its actions only when given, and never on a removed notice. */}
             <ul className="list-unstyled mb-0">
-              <NoticeItem notice={timeline.timeline.notice} now={now} busy={false} act={noAct} onClose={nothing} onDelete={nothing} readOnly />
+              <NoticeItem
+                notice={timeline.timeline.notice}
+                now={now}
+                busy={actions?.busy ?? false}
+                act={actions?.act ?? noAct}
+                onClose={actions?.onClose ?? nothing}
+                onDelete={actions?.onDelete ?? nothing}
+                readOnly={actions === undefined || timeline.timeline.deleted}
+              />
             </ul>
           </>
         )}
@@ -86,13 +111,14 @@ function HistoryRow({ row, now, timeline, onToggle }: RowProps) {
 /**
  * Admin → Update history: every staff-written update ever posted, removed ones
  * included, newest first, one group per day, 20 a page, with search, a month
- * and filters. Read-only. Must be rendered inside AdminLayout (for toasts).
+ * and filters. Read-only unless `actions` is given. Must be rendered inside
+ * AdminLayout (for toasts).
  *
  * The list is paged and filtered by the server (GET /api/status-notices/history);
  * days, page buttons and wording come from lib/status-history.ts, the same rules
  * the public status page uses.
  */
-export default function UpdateHistory() {
+export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryProps = {}) {
   const toast = useToast();
   const [filters, setFilters] = useState<HistoryFilters>(NO_FILTERS);
   const [search, setSearch] = useState("");
@@ -115,7 +141,7 @@ export default function UpdateHistory() {
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const requestKey = `${historyUrl(filters)}#${attempt}`;
+  const requestKey = `${historyUrl(filters)}#${attempt}#${version}`;
   useEffect(() => {
     const controller = new AbortController();
     void fetchHistory(filters, controller.signal).then((fetched) => {
@@ -130,6 +156,22 @@ export default function UpdateHistory() {
     return () => controller.abort();
   }, [filters, requestKey]);
   const load: Load = result !== null && result.key === requestKey ? result.load : { state: "loading" };
+
+  // After a change saved elsewhere on the screen, every open timeline is read again
+  // (a timeline closed meanwhile stays closed; one that cannot be re-read keeps what it shows).
+  const openIds = useRef<string[]>([]);
+  useEffect(() => { openIds.current = Object.keys(timelines); }, [timelines]);
+  useEffect(() => {
+    if (version === 0) return;
+    let cancelled = false;
+    for (const id of openIds.current) {
+      void fetchTimeline(id).then((fetched) => {
+        if (cancelled || !fetched.ok) return;
+        setTimelines((previous) => (previous[id] === undefined ? previous : { ...previous, [id]: { state: "ready", timeline: fetched.timeline } }));
+      });
+    }
+    return () => { cancelled = true; };
+  }, [version]);
 
   const change = (patch: Partial<HistoryFilters>) => setFilters((previous) => ({ ...previous, ...patch, page: patch.page ?? 1 }));
   const goToPage = (page: number) => {
@@ -260,7 +302,7 @@ export default function UpdateHistory() {
             </h2>
             <ul className={styles.list}>
               {day.rows.map((row) => (
-                <HistoryRow key={row.id} row={row} now={load.now} timeline={timelines[row.id]} onToggle={() => toggleTimeline(row.id)} />
+                <HistoryRow key={row.id} row={row} now={load.now} timeline={timelines[row.id]} actions={actions} onToggle={() => toggleTimeline(row.id)} />
               ))}
             </ul>
           </div>

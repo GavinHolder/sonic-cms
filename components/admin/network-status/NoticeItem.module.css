@@ -1,9 +1,9 @@
-/* One incident in Admin → Network Status Updates (NoticeItem.tsx): its first
-   message, then its updates underneath on a timeline, and the box for adding one.
-   Colours come from the Bootstrap variables the admin already uses. */
+/* One incident in Admin → Network Status Updates (NoticeItem.tsx): its messages
+   on a timeline, newest first with the first post last, and the box for adding
+   one. Colours come from the Bootstrap variables the admin already uses. */
 
 .thread {
-  margin: 16px 0 0;
+  margin: 4px 0 0;
   padding: 0 0 0 22px;
   list-style: none;
   border-left: 2px solid var(--bs-border-color);
@@ -95,6 +95,22 @@
   font-variant-numeric: tabular-nums;
 }
 .composeButton { min-height: 44px; }
+
+/* "Show N earlier updates", in line with the messages. */
+.earlier { margin: 4px 0 0 14px; }
+
+/* Everything pressable is at least 44px tall. */
+.touch,
+.actions > button,
+.embeddedActions > button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* Inside a row of the Active tab (no card frame): details above, actions below. */
+.embeddedHead { margin-bottom: 12px; }
+.embeddedActions { margin-top: 16px; }
 
 @media (max-width: 575.98px) {
   .compose { margin-left: 0; }

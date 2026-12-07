@@ -1,0 +1,246 @@
+/* Admin → Network Status Updates: the three tabs (NoticeTabList.tsx) and the
+   compact Active list (ActiveNotices.tsx). Colours come from the Bootstrap
+   variables the admin already uses; structure is hairline borders, no shadows. */
+
+/* ── Tabs ─────────────────────────────────────────────────────────────────── */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 20px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+.tab {
+  min-height: 44px;
+  padding: 0 16px;
+  font-weight: 600;
+  color: var(--bs-secondary-color);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+}
+.tab:hover {
+  color: var(--bs-body-color);
+  border-bottom-color: var(--bs-border-color);
+}
+.tab:active { background: var(--bs-tertiary-bg); }
+/* Selected = heavier text and a solid underline, not colour alone. */
+.tab[aria-selected="true"] {
+  font-weight: 700;
+  color: var(--bs-body-color);
+  border-bottom-color: currentColor;
+}
+.tabCount { font-variant-numeric: tabular-nums; }
+
+/* The focus ring sits inside: the tab strip and the row list clip what is outside them. */
+.tab:focus-visible,
+.rowButton:focus-visible {
+  outline: 3px solid var(--bs-primary);
+  outline-offset: -3px;
+}
+.chip:focus-visible {
+  outline: 3px solid var(--bs-primary);
+  outline-offset: 2px;
+}
+
+.panelNarrow { max-width: 760px; }
+.note {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  font-size: 14px;
+  color: var(--bs-secondary-color);
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 8px;
+}
+.button { min-height: 44px; display: inline-flex; align-items: center; }
+
+/* ── Filters ──────────────────────────────────────────────────────────────── */
+.filters {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.search {
+  display: grid;
+  gap: 4px;
+  max-width: 420px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.control { min-height: 44px; }
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.chipsLabel {
+  min-width: 68px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.chip {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bs-body-color);
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-secondary-color);
+  border-radius: 999px;
+}
+.chip:hover { border-color: var(--bs-body-color); }
+.chip:active { background: var(--bs-tertiary-bg); }
+/* Chosen = filled and ticked, so it does not rest on colour. */
+.chip[aria-pressed="true"] {
+  color: var(--bs-body-bg);
+  background: var(--bs-body-color);
+  border-color: var(--bs-body-color);
+}
+.chip[aria-pressed="true"]::before { content: "✓ "; }
+.chipCount {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.countLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 14px;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Rows ─────────────────────────────────────────────────────────────────── */
+.rows {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 10px;
+}
+.row + .row { border-top: 1px solid var(--bs-border-color); }
+.rowButton {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) auto 20px;
+  gap: 4px 16px;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+.rowButton:hover,
+.rowButton[aria-expanded="true"] { background: var(--bs-tertiary-bg); }
+.rowButton:active { background: var(--bs-secondary-bg); }
+.stat {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.outage { color: var(--bs-danger-text-emphasis); }
+.maintenance { color: var(--bs-warning-text-emphasis); }
+.info { color: var(--bs-primary-text-emphasis); }
+.rowMain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  min-width: 0;
+}
+.rowTitle {
+  margin-right: 4px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.area {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 10px;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-secondary-color);
+  border-radius: 999px;
+}
+.areaMore {
+  background: none;
+  border-style: dashed;
+}
+.rowMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: 13px;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+.late {
+  padding: 1px 10px;
+  font-weight: 700;
+  color: var(--bs-warning-text-emphasis);
+  white-space: nowrap;
+  background: var(--bs-warning-bg-subtle);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+.chevron { color: var(--bs-secondary-color); }
+.rowButton[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+/* In line with the title column of the row above. */
+.expanded {
+  padding: 16px 16px 20px 164px;
+  border-top: 1px solid var(--bs-border-color);
+}
+
+/* ── Empty ────────────────────────────────────────────────────────────────── */
+.empty {
+  padding: 40px 16px;
+  color: var(--bs-secondary-color);
+  text-align: center;
+  background: var(--bs-body-bg);
+  border: 1px dashed var(--bs-secondary-color);
+  border-radius: 10px;
+}
+.empty strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 17px;
+  color: var(--bs-body-color);
+}
+.empty .button { margin-top: 16px; }
+
+@media (max-width: 720px) {
+  .rowButton {
+    grid-template-columns: minmax(0, 1fr) 20px;
+    padding: 12px 16px;
+  }
+  .stat, .rowMain, .rowMeta { grid-column: 1; }
+  .rowMeta { justify-content: flex-start; }
+  .chevron {
+    grid-row: 1 / 4;
+    grid-column: 2;
+  }
+  .expanded { padding: 16px; }
+  .tab { padding: 0 12px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chevron { transition: transform 160ms ease-out; }
+}
