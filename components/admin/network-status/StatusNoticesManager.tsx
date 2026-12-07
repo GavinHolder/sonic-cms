@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/admin/ToastProvider";
 import { useConfirm } from "@/components/admin/ConfirmProvider";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
@@ -57,6 +57,21 @@ export default function StatusNoticesManager() {
   // The history loads when its tab is first opened, then keeps its page and filters while other tabs are used.
   const [historyOpened, setHistoryOpened] = useState(false);
   if (tab === "history" && !historyOpened) setHistoryOpened(true);
+
+  // When what had focus is about to leave the page (the form after posting, a row
+  // after it is resolved or deleted), focus goes to the tab it now belongs under.
+  // Done after the page has redrawn and the dialog has closed, so nothing takes it back.
+  const focusTabNext = useRef<NoticeTab | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  const focusTab = (next: NoticeTab) => {
+    focusTabNext.current = next;
+    setFocusTick((n) => n + 1);
+  };
+  useEffect(() => {
+    if (focusTabNext.current === null || closing !== null) return;
+    document.getElementById(noticeTabId(focusTabNext.current))?.focus();
+    focusTabNext.current = null;
+  }, [focusTick, closing, tab]);
 
   // A list already on screen is never thrown away by a failed refresh: it is kept
   // and marked stale ("saved" = a change went through but could not be re-read).
@@ -117,7 +132,10 @@ export default function StatusNoticesManager() {
       confirmText: "Delete",
       variant: "danger",
     });
-    if (yes) await act("DELETE", `/api/status-notices/${encodeURIComponent(notice.id)}`, undefined, "Update deleted.");
+    if (!yes) return;
+    const result = await act("DELETE", `/api/status-notices/${encodeURIComponent(notice.id)}`, undefined, "Update deleted.");
+    // On the Active tab the row is gone. The history looks after its own focus.
+    if (result.ok && tab === "active") focusTab("active");
   };
 
   const ready = load.state === "ready" ? load : null;
@@ -148,7 +166,7 @@ export default function StatusNoticesManager() {
     </div>
   );
 
-  const panel = (name: NoticeTab) => ({ role: "tabpanel", id: noticePanelId(name), "aria-labelledby": noticeTabId(name), hidden: tab !== name }) as const;
+  const panel = (name: NoticeTab) => ({ role: "tabpanel", id: noticePanelId(name), "aria-labelledby": noticeTabId(name), hidden: tab !== name, tabIndex: 0, className: styles.panel }) as const;
 
   return (
     <div>
@@ -165,7 +183,10 @@ export default function StatusNoticesManager() {
               busy={busy}
               onPost={async (body) => {
                 const posted = (await act("POST", "/api/status-notices", body, "Update posted.")).ok;
-                if (posted) selectTab("active");
+                if (posted) {
+                  selectTab("active");
+                  focusTab("active");
+                }
                 return posted;
               }}
             />
@@ -200,10 +221,15 @@ export default function StatusNoticesManager() {
         {historyOpened && (
           <>
             <p className={styles.note}>
-              Visitors see a resolved notice for a set number of days (Content → Navbar → Network Status Indicator). Everything ever posted
-              stays here, removed notices included. Open a timeline to reopen or delete a notice.
+              Visitors see a resolved notice for a set number of days (Content → Navbar → Network Status Indicator). Every resolved notice
+              stays listed here. Open one to read its timeline, reopen it or delete it.
             </p>
-            <UpdateHistory version={version} actions={{ busy, act, onClose: setClosing, onDelete: (n) => void remove(n) }} />
+            <UpdateHistory
+              variant="resolved"
+              visible={tab === "history"}
+              version={version}
+              actions={{ busy, act, onClose: setClosing, onDelete: (n) => void remove(n) }}
+            />
           </>
         )}
       </div>
@@ -220,7 +246,9 @@ export default function StatusNoticesManager() {
               { status: "resolved", message },
               closing.category === "maintenance" ? "Maintenance marked completed." : "Marked resolved.",
             );
-            if (result.ok) setClosing(null);
+            if (!result.ok) return;
+            setClosing(null);
+            if (tab === "active") focusTab("active");
           }}
         />
       )}

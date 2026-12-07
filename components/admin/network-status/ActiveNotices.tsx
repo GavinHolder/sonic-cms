@@ -1,24 +1,25 @@
 "use client";
 
 import { useState } from "react";
+import { maintenanceWindowText } from "@/lib/maintenance-window";
 import { updateCountLabel } from "@/lib/network-status";
 import {
   MAINTENANCE_PHASE_LABELS,
   NOTICE_CATEGORY_LABELS,
   areaBadges,
-  badgedCardTitle,
   maintenancePhase,
   noticePlaceRows,
   noticeThread,
   type Notice,
-  type NoticeCategory,
 } from "@/lib/status-notices";
 import { formatLocalTime } from "@/components/network-status/LocalTime";
+import CategoryStat from "./CategoryStat";
 import NoticeItem, { type NoticeAct } from "./NoticeItem";
 import {
   NO_ACTIVE_FILTER,
   activeCountLabel,
   activeFilterChoices,
+  activeRowTitle,
   hasActiveFilter,
   lastUpdateAt,
   matchesActiveFilter,
@@ -31,13 +32,6 @@ import styles from "./NoticeTabs.module.css";
 
 /** Place badges on a row before "+N". The full list is in the opened row. */
 const ROW_BADGES_SHOWN = 2;
-
-// The word is always shown next to the icon, so colour and shape are never the only cue.
-const CATEGORY_LOOK: Record<NoticeCategory, { icon: string; tone: string }> = {
-  outage: { icon: "bi-exclamation-triangle", tone: styles.outage },
-  maintenance: { icon: "bi-clock", tone: styles.maintenance },
-  info: { icon: "bi-info-circle", tone: styles.info },
-};
 
 interface RowProps {
   notice: Notice;
@@ -53,28 +47,27 @@ interface RowProps {
 /** One open notice on one line; pressing it opens its thread and actions underneath. */
 function ActiveRow({ notice, now, open, busy, act, onToggle, onClose, onDelete }: RowProps) {
   const panelId = `active-notice-${notice.id}`;
-  const look = CATEGORY_LOOK[notice.category];
   const badges = areaBadges(noticePlaceRows(notice));
   const more = badges.slice(ROW_BADGES_SHOWN);
   const phase = notice.category === "maintenance" ? maintenancePhase(notice, now) : null;
   const updates = noticeThread(notice)?.items.length ?? 0;
   const last = lastUpdateAt(notice);
+  // The planned window, worded as the public status page words it.
+  const planned = notice.category === "maintenance" ? maintenanceWindowText(notice.scheduledStart, notice.scheduledEnd, now)?.range ?? null : null;
 
   return (
     <li className={styles.row}>
       <button type="button" className={styles.rowButton} aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={onToggle}>
-        <span className={`${styles.stat} ${look.tone}`}>
-          <i className={`bi ${look.icon}`} aria-hidden="true" />
-          {NOTICE_CATEGORY_LABELS[notice.category]}
-        </span>
+        <CategoryStat category={notice.category} />
         <span className={styles.rowMain}>
-          <span className={styles.rowTitle}>{badgedCardTitle(notice)}</span>
+          <span className={styles.rowTitle}>{activeRowTitle(notice)}</span>
           {badges.slice(0, ROW_BADGES_SHOWN).map((badge) => <span key={`${badge.kind}-${badge.name}`} className={styles.area}>{badge.name}</span>)}
           {more.length > 0 && (
             <span className={`${styles.area} ${styles.areaMore}`}>+{more.length}<span className="visually-hidden"> more places</span></span>
           )}
         </span>
         <span className={styles.rowMeta}>
+          {planned !== null && <span><span className="visually-hidden">Planned: </span>{planned}</span>}
           {phase !== null && (
             <span className={phase === "overdue" ? styles.late : undefined}>
               {phase === "overdue" && <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />}
@@ -151,6 +144,7 @@ export default function ActiveNotices({ notices, now, busy, act, onClose, onDele
           <span className={styles.chipsLabel}>Service</span>
           {choices.services.map(({ service, count }) => (
             <button key={service} type="button" className={styles.chip} aria-pressed={filter.service === service} onClick={() => setFilter({ ...filter, service })}>
+              {filter.service === service && <span aria-hidden="true">✓ </span>}
               {service === "" ? "All" : service} <span className={styles.chipCount}>{count}</span>
             </button>
           ))}
@@ -165,6 +159,7 @@ export default function ActiveNotices({ notices, now, busy, act, onClose, onDele
               aria-pressed={filter.categories.includes(category)}
               onClick={() => setFilter({ ...filter, categories: toggleCategory(filter.categories, category) })}
             >
+              {filter.categories.includes(category) && <span aria-hidden="true">✓ </span>}
               {NOTICE_CATEGORY_LABELS[category]} <span className={styles.chipCount}>{count}</span>
             </button>
           ))}

@@ -9,6 +9,7 @@ import {
   isCurrentNotice,
   lastUpdateAt,
   matchesActiveFilter,
+  noticeMessageRows,
   openRowId,
   searchForTab,
   tabAfterKey,
@@ -17,6 +18,8 @@ import {
   toggleCategory,
   toggleRow,
 } from '@/components/admin/network-status/noticeTabs'
+import { NO_FILTERS, historyUrl, historyVersion, resolvedCountLabel, shownHistoryLoad, type HistoryAnswer, type HistoryResult } from '@/components/admin/network-status/historyClient'
+import { noticeEndedAt } from '@/lib/status-notices'
 
 const T = (hour: number, minute = 0) => `2026-12-03T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`
 const NOW = Date.parse(T(12))
@@ -114,6 +117,23 @@ describe('admin notices — the Active list', () => {
     expect(isCurrentNotice(byId('done'), NOW)).toBe(false)
   })
 
+  it('is exactly "has not ended" (noticeEndedAt), at the 24-hour edge too', () => {
+    const lapsed = byId('mnt-lapsed')
+    const end = Date.parse(lapsed.scheduledEnd as string)
+    for (const at of [end, end + 24 * 3600_000, end + 24 * 3600_000 + 1, NOW]) {
+      for (const notice of NOTICES) expect(isCurrentNotice(notice, at)).toBe(noticeEndedAt(notice, at) === null)
+    }
+    expect(isCurrentNotice(lapsed, end + 24 * 3600_000)).toBe(true)
+    expect(isCurrentNotice(lapsed, end + 24 * 3600_000 + 1)).toBe(false)
+  })
+
+  it('puts a notice whose time cannot be read, or that has no message, last', () => {
+    const broken = { ...byId('out-old'), id: 'broken', entries: [{ id: 'e1', text: 'x', at: 'not a time' }] }
+    const empty = { ...byId('out-old'), id: 'empty', entries: [] }
+    expect(activeNotices([broken, empty, ...NOTICES], NOW).map((n) => n.id)).toEqual(['out-new', 'mnt-soon', 'inf', 'out-old', 'broken', 'empty'])
+    expect(activeNotices([byId('out-old'), broken, byId('out-new')], NOW).map((n) => n.id)).toEqual(['out-new', 'out-old', 'broken'])
+  })
+
   it('orders by latest update first; equal times keep their stored order', () => {
     expect(activeNotices(NOTICES, NOW).map((n) => n.id)).toEqual(['out-new', 'mnt-soon', 'inf', 'out-old'])
     expect(activeNotices([], NOW)).toEqual([])
@@ -202,5 +222,91 @@ describe('admin notices — one row open at a time', () => {
     expect(openRowId('done', open)).toBeNull()
     expect(openRowId(null, open)).toBeNull()
     expect(openRowId('out-new', [])).toBeNull()
+  })
+})
+
+describe('admin notices — a thread reads newest first', () => {
+  const entry = (id: string, hour: number, closing = false) => ({ id, text: `text ${id}`, at: T(hour), ...(closing ? { closing: true as const } : {}) })
+  const five = { status: 'open' as const, entries: [entry('first', 1), entry('u1', 2), entry('u2', 3), entry('u3', 4), entry('u4', 5)] }
+  const ids = (rows: Array<{ entry: { id: string } }>) => rows.map((row) => row.entry.id)
+
+  it('lists every message newest first with the first post last, when nothing folds', () => {
+    const rows = noticeMessageRows(five, false, false)
+    expect(rows?.hidden).toBe(0)
+    expect(ids(rows?.shown ?? [])).toEqual(['u4', 'u3', 'u2', 'u1', 'first'])
+    expect(rows?.earlier).toEqual([])
+    expect(rows?.shown.map((row) => row.label)).toEqual(['UPDATE', 'UPDATE', 'UPDATE', 'UPDATE', null])
+    expect(rows?.shown.map((row) => row.marker)).toEqual(['latest', null, null, null, null])
+  })
+
+  it('gives the same order whatever order the entries are stored in', () => {
+    expect(ids(noticeMessageRows({ ...five, entries: [...five.entries].reverse() }, false, false)?.shown ?? [])).toEqual(['u4', 'u3', 'u2', 'u1', 'first'])
+  })
+
+  it('folds older messages away in a row of the Active tab, by the public page\'s rule', () => {
+    const folded = noticeMessageRows(five, true, false)
+    expect(folded?.hidden).toBe(2)
+    expect(ids(folded?.shown ?? [])).toEqual(['u4', 'u3', 'u2'])
+    expect(folded?.earlier).toEqual([])
+    const open = noticeMessageRows(five, true, true)
+    expect(ids(open?.shown ?? [])).toEqual(['u4', 'u3', 'u2'])
+    expect(ids(open?.earlier ?? [])).toEqual(['u1', 'first'])
+    // Nothing to fold: a short thread shows whole.
+    expect(noticeMessageRows({ status: 'open', entries: [entry('first', 1), entry('u1', 2)] }, true, false)).toMatchObject({ hidden: 0 })
+  })
+
+  it('puts the closing message of a closed notice on top, marked RESOLVED', () => {
+    const closed = noticeMessageRows({ status: 'resolved', entries: [entry('first', 1), entry('u1', 2), entry('end', 3, true)] }, false, false)
+    expect(closed?.shown.map((row) => [row.entry.id, row.label, row.marker])).toEqual([
+      ['end', 'RESOLVED', 'resolved'], ['u1', 'UPDATE', null], ['first', null, null],
+    ])
+  })
+
+  it('handles one message and none', () => {
+    expect(noticeMessageRows({ status: 'open', entries: [entry('only', 1)] }, true, false)).toEqual({
+      hidden: 0, shown: [{ entry: entry('only', 1), label: null, marker: null }], earlier: [],
+    })
+    expect(noticeMessageRows({ status: 'open', entries: [] }, false, false)).toBeNull()
+  })
+})
+
+describe('admin history — reading again without blanking the list', () => {
+  const answer = { history: { page: 1, pages: 1, total: 0, perPage: 20, days: [] }, services: [], today: '2026-12-03' } as unknown as HistoryAnswer
+  const ready: HistoryResult = { key: '/h?page=1#0#0', url: '/h?page=1', load: { state: 'ready', answer, now: 1 } }
+
+  it('shows its own answer once it has arrived', () => {
+    expect(shownHistoryLoad(ready, '/h?page=1#0#0', '/h?page=1')).toEqual({ load: ready.load, refreshing: false })
+  })
+
+  it('keeps the rows on screen while the same address is read again after a change', () => {
+    expect(shownHistoryLoad(ready, '/h?page=1#0#1', '/h?page=1')).toEqual({ load: ready.load, refreshing: true })
+  })
+
+  it('shows loading for another page or filter, for the first load, and for a retry after a failure', () => {
+    expect(shownHistoryLoad(ready, '/h?page=2#0#0', '/h?page=2')).toEqual({ load: { state: 'loading' }, refreshing: false })
+    expect(shownHistoryLoad(null, '/h?page=1#0#0', '/h?page=1')).toEqual({ load: { state: 'loading' }, refreshing: false })
+    const failed: HistoryResult = { key: '/h?page=1#0#0', url: '/h?page=1', load: { state: 'error', message: 'No.' } }
+    expect(shownHistoryLoad(failed, '/h?page=1#1#0', '/h?page=1')).toEqual({ load: { state: 'loading' }, refreshing: false })
+    expect(shownHistoryLoad(failed, '/h?page=1#0#0', '/h?page=1').load).toEqual({ state: 'error', message: 'No.' })
+  })
+
+  it('only catches up with changes while the history is on screen', () => {
+    expect(historyVersion(0, 3, false)).toBe(0)
+    expect(historyVersion(0, 3, true)).toBe(3)
+    expect(historyVersion(3, 3, true)).toBe(3)
+  })
+
+  it('words the count of resolved notices, with the page range only when there is more than one page', () => {
+    expect(resolvedCountLabel({ page: 1, pages: 1, total: 0, perPage: 20 })).toBe('')
+    expect(resolvedCountLabel({ page: 1, pages: 1, total: 1, perPage: 20 })).toBe('1 resolved notice, newest first')
+    expect(resolvedCountLabel({ page: 1, pages: 1, total: 7, perPage: 20 })).toBe('7 resolved notices, newest first')
+    expect(resolvedCountLabel({ page: 2, pages: 3, total: 53, perPage: 20 })).toBe('53 resolved notices, newest first · Showing 21 to 40 of 53')
+  })
+
+  it('asks for ended notices only when told to, and leaves the address alone otherwise', () => {
+    expect(historyUrl(NO_FILTERS)).toBe('/api/status-notices/history?page=1')
+    expect(historyUrl(NO_FILTERS, false)).toBe('/api/status-notices/history?page=1')
+    expect(historyUrl(NO_FILTERS, true)).toBe('/api/status-notices/history?page=1&ended=1')
+    expect(historyUrl({ ...NO_FILTERS, page: 2, service: 'Fibre' }, true)).toBe('/api/status-notices/history?page=2&service=Fibre&ended=1')
   })
 })

@@ -6,17 +6,17 @@ import {
   MAX_NOTICE_TEXT,
   maintenancePhase,
   noticePlaceRows,
-  noticePlaceTitle,
-  noticeThread,
+  noticeTitle,
   noticeTypeLabel,
   scheduleProblem,
   type Notice,
   type NoticeEntry,
   type ThreadLabel,
 } from "@/lib/status-notices";
-import { THREAD_UPDATES_SHOWN_OPEN, earlierUpdatesLabel, threadRows } from "@/lib/network-status";
+import { earlierUpdatesLabel } from "@/lib/network-status";
 import { formatLocalTime } from "@/components/network-status/LocalTime";
 import { isoToLocalInput, localInputToIso, type NoticeSendResult } from "./noticeClient";
+import { activeRowTitle, isCurrentNotice, noticeMessageRows } from "./noticeTabs";
 import styles from "./NoticeItem.module.css";
 
 export type NoticeAct = (
@@ -49,11 +49,11 @@ type Mode = { kind: "none" } | { kind: "follow" } | { kind: "times" } | { kind: 
 const PHASE_BADGE = { scheduled: "text-bg-secondary", in_progress: "text-bg-warning", overdue: "text-bg-danger", completed: "text-bg-success" } as const;
 
 /**
- * One staff-written notice (an incident) in the admin list: its messages newest
- * first (the first post last) and its actions. Which message is an update and
- * which closes the incident is decided by noticeThread (lib/status-notices.ts),
- * the same rule the public status page and the Telegram bot use; the order and
- * what folds away by threadRows (lib/network-status.ts), the public page's rule.
+ * One staff-written notice (an incident) in the admin: its messages newest first
+ * (the first post last) and its actions. The thread comes from noticeMessageRows
+ * (noticeTabs.ts): which message is an update and which closes the incident is
+ * noticeThread's rule, the order and what folds away is threadRows', the public
+ * status page's. Whether it is still running is isCurrentNotice.
  */
 export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, readOnly = false, embedded = false }: NoticeItemProps) {
   const [mode, setMode] = useState<Mode>({ kind: "none" });
@@ -68,24 +68,15 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
   const isMaintenance = notice.category === "maintenance";
   const phase = isMaintenance ? maintenancePhase(notice, now) : null;
   const closedByStaff = notice.status === "resolved";
+  const open = isCurrentNotice(notice, now);
   // Open in storage, but past the 24-hour safety net: visitors already see it as completed.
-  const autoClosed = !closedByStaff && phase === "completed";
-  const open = !closedByStaff && !autoClosed;
+  const autoClosed = !closedByStaff && !open;
   const uid = `notice-${notice.id}`;
   const where = noticePlaceRows(notice);
-  const title = where.length > 0 ? noticePlaceTitle(where.flatMap((row) => row.names)) : notice.services.join(" • ");
-  const thread = noticeThread(notice);
-  // Time order (0 = the first post), so a row of threadRows finds its message by `position`.
-  const messages = thread === null ? [] : [thread.opening, ...thread.items.map((item) => item.entry)];
-  const rows = thread === null ? null : threadRows(
-    {
-      opening: { text: thread.opening.text, at: thread.opening.at },
-      updates: thread.items.map(({ entry, label }) => ({ text: entry.text, at: entry.at, label })),
-      // Only a row of the Active tab folds older messages away; everywhere else the whole thread shows.
-      collapsedCount: embedded ? THREAD_UPDATES_SHOWN_OPEN : Math.max(1, thread.items.length),
-    },
-    showEarlier,
-  );
+  // Inside a row of the Active tab, the notice is called what its row calls it.
+  const title = embedded ? activeRowTitle(notice) : noticeTitle(notice);
+  // Only a row of the Active tab folds older messages away; everywhere else the whole thread shows.
+  const rows = noticeMessageRows(notice, embedded, showEarlier);
   const earlierId = `${uid}-earlier`;
 
   const openMode = (next: Mode, prefill = "") => {
@@ -188,17 +179,18 @@ export default function NoticeItem({ notice, now, busy, act, onClose, onDelete, 
       </div>
 
       <div className={embedded ? undefined : "card-body py-3"}>
-        {thread !== null && rows !== null && (
+        {rows !== null && (
           <>
-            <ol className={styles.thread} aria-label="Messages on this incident, newest first">
-              {[...rows.shown, ...rows.earlier].map((row) => {
-                const marker = row.label === "RESOLVED" ? styles.resolved : row.label !== null && row.position === thread.items.length ? styles.latest : "";
-                return (
-                  <li key={messages[row.position].id} id={row === rows.earlier[0] ? earlierId : undefined} className={`${styles.update} ${marker}`}>
-                    {message(messages[row.position], row.label)}
-                  </li>
-                );
-              })}
+            <ol className={`${styles.thread} ${embedded ? styles.embeddedThread : ""}`} aria-label="Messages on this incident, newest first">
+              {[...rows.shown, ...rows.earlier].map((row) => (
+                <li
+                  key={row.entry.id}
+                  id={row === rows.earlier[0] ? earlierId : undefined}
+                  className={`${styles.update} ${row.marker === "resolved" ? styles.resolved : row.marker === "latest" ? styles.latest : ""}`}
+                >
+                  {message(row.entry, row.label)}
+                </li>
+              ))}
             </ol>
             {/* Stays in place as a toggle, so keyboard focus is never lost when the earlier messages appear. */}
             {rows.hidden > 0 && (

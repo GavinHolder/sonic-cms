@@ -1,135 +1,108 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useToast } from "@/components/admin/ToastProvider";
-import { updateCountLabel } from "@/lib/network-status";
 import { NOTICE_CATEGORIES, NOTICE_CATEGORY_LABELS, type NoticeCategory } from "@/lib/status-notices";
-import { MONTH_KEY, dayLabel, durationLabel, monthLabel, pageNumbers, pageRangeLabel } from "@/lib/status-history";
-import type { HistoryNoticeRow } from "@/lib/status-history-server";
-import { formatLocalTime } from "@/components/network-status/LocalTime";
-import type { Notice } from "@/lib/status-notices";
-import NoticeItem, { type NoticeAct } from "./NoticeItem";
-import { NO_FILTERS, fetchHistory, fetchTimeline, hasFilters, historyUrl, type HistoryAnswer, type HistoryFilters, type TimelineAnswer } from "./historyClient";
+import { MONTH_KEY, dayLabel, monthLabel, pageNumbers, pageRangeLabel } from "@/lib/status-history";
+import HistoryRow, { type HistoryActions, type HistoryVariant, type Timeline } from "./HistoryRow";
+import {
+  NO_FILTERS,
+  fetchHistory,
+  fetchTimeline,
+  hasFilters,
+  historyUrl,
+  historyVersion,
+  resolvedCountLabel,
+  shownHistoryLoad,
+  type HistoryAnswer,
+  type HistoryFilters,
+  type HistoryResult,
+} from "./historyClient";
 import styles from "./UpdateHistory.module.css";
+import rowStyles from "./NoticeTabs.module.css";
 
 const SEARCH_DELAY_MS = 300;
-const TAG_CLASS: Record<NoticeCategory, string> = { outage: styles.tagOutage, maintenance: styles.tagMaintenance, info: styles.tagInfo };
+/** The standalone page of everything ever posted (open and removed notices included). */
+export const FULL_HISTORY_PATH = "/admin/content/network-status/history";
 
-type Load = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; answer: HistoryAnswer; now: number };
-/** What came back for one request; "loading" is simply "the current request has no result yet". */
-type Result = { key: string; load: Exclude<Load, { state: "loading" }> };
-type Timeline = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; timeline: TimelineAnswer };
-
-// Without `actions` the history only reads: the thread is drawn read-only, so nothing can call these.
-const noAct: NoticeAct = async () => ({ ok: false, message: "" });
-const nothing = () => undefined;
-
-/** What makes the opened timelines editable: the same handlers the Active tab gives its notices. */
-export interface HistoryActions {
-  busy: boolean;
-  act: NoticeAct;
-  onClose: (notice: Notice) => void;
-  onDelete: (notice: Notice) => void;
-}
+// The words that differ between the full record and the list of ended notices.
+const WORDS: Record<HistoryVariant, {
+  search: string; region: string; searchHelp: string; loading: string; none: string;
+  emptyTitle: string; emptyText: string; noMatch: string; perDay: [string, string]; pager: string;
+}> = {
+  full: {
+    search: "Search",
+    region: "Search and filter the update history",
+    searchHelp: "Search looks in the area, places, services and every message of an update.",
+    loading: "Loading updates…",
+    none: "No updates found.",
+    emptyTitle: "No updates have been posted yet.",
+    emptyText: "Updates appear here as soon as one is posted.",
+    noMatch: "No updates match these filters.",
+    perDay: ["entry", "entries"],
+    pager: "Pages of the update history",
+  },
+  resolved: {
+    search: "Search resolved notices",
+    region: "Search and filter resolved notices",
+    searchHelp: "Search looks in the area, places, services and every message of a notice.",
+    loading: "Loading resolved notices…",
+    none: "No resolved notices found.",
+    emptyTitle: "Nothing resolved yet.",
+    emptyText: "When a notice is marked resolved it moves here and stays for good.",
+    noMatch: "No resolved notices match these filters.",
+    perDay: ["notice", "notices"],
+    pager: "Pages of resolved notices",
+  },
+};
 
 interface UpdateHistoryProps {
   /** Given on the Network Status Updates screen. Left out, the history is read-only. A removed notice is always read-only. */
   actions?: HistoryActions;
   /** Goes up whenever a notice was changed elsewhere on the screen: the page and the open timelines are read again. */
   version?: number;
-}
-
-interface RowProps {
-  row: HistoryNoticeRow;
-  now: number;
-  timeline: Timeline | undefined;
-  actions: HistoryActions | undefined;
-  onToggle: () => void;
-}
-
-/** One update in the list: when, what, how it ended, who posted it; its full timeline opens underneath. */
-function HistoryRow({ row, now, timeline, actions, onToggle }: RowProps) {
-  const panelId = useId();
-  const open = timeline !== undefined;
-  return (
-    <li className={styles.item}>
-      <span className={styles.time}>{formatLocalTime(row.createdAt, "time")}</span>
-      <div>
-        <h3 className={styles.title}>{row.title}</h3>
-        <p className={styles.text}>{row.text}</p>
-        <div className={styles.meta}>
-          {row.typeLabel} · {updateCountLabel(row.updateCount) || "No later updates"} ·{" "}
-          {row.ended && row.resolvedAfterMinutes !== null
-            ? `${row.category === "maintenance" ? "Completed" : "Resolved"} after ${durationLabel(row.resolvedAfterMinutes)}`
-            : <span className={styles.open}>Still open</span>}
-          {" "}· Posted by {row.postedBy}
-        </div>
-        <button type="button" className={styles.link} aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
-          {open ? "Hide timeline" : "View full timeline"}
-          <span className="visually-hidden"> of {row.title}, posted {formatLocalTime(row.createdAt, "full")}</span>
-        </button>
-      </div>
-      <div className={styles.tags}>
-        <span className={`${styles.tag} ${TAG_CLASS[row.category] ?? ""}`}>{NOTICE_CATEGORY_LABELS[row.category] ?? row.category}</span>
-        {row.deleted && <span className={`${styles.tag} ${styles.tagRemoved}`}>Removed</span>}
-      </div>
-      <div className={styles.timeline} id={panelId}>
-        {timeline?.state === "loading" && (
-          <div className="d-flex align-items-center gap-2 text-muted small py-2" role="status">
-            <span className="spinner-border spinner-border-sm" aria-hidden="true" />
-            Loading the timeline…
-          </div>
-        )}
-        {timeline?.state === "error" && <div className="text-danger small py-2" role="alert">{timeline.message}</div>}
-        {timeline?.state === "ready" && (
-          <>
-            {timeline.timeline.deleted && (
-              <p className="small text-muted mb-2">
-                Removed{timeline.timeline.deletedAt !== null ? ` on ${formatLocalTime(timeline.timeline.deletedAt, "full")}` : ""}. Visitors no longer see
-                this update; it is kept here as a record.
-              </p>
-            )}
-            {/* The same thread the Active tab shows (NoticeItem); its actions only when given, and never on a removed notice. */}
-            <ul className="list-unstyled mb-0">
-              <NoticeItem
-                notice={timeline.timeline.notice}
-                now={now}
-                busy={actions?.busy ?? false}
-                act={actions?.act ?? noAct}
-                onClose={actions?.onClose ?? nothing}
-                onDelete={actions?.onDelete ?? nothing}
-                readOnly={actions === undefined || timeline.timeline.deleted}
-              />
-            </ul>
-          </>
-        )}
-      </div>
-    </li>
-  );
+  /**
+   * "resolved" (the Resolved & history tab): only notices that have ended and are
+   * not removed (the server's `ended=1`), one compact line each, with a link to
+   * the full record. "full" (the default): everything ever posted.
+   */
+  variant?: HistoryVariant;
+  /** False while the history is on a tab that is not showing: nothing is read again until it shows. */
+  visible?: boolean;
 }
 
 /**
  * Admin → Update history: every staff-written update ever posted, removed ones
  * included, newest first, one group per day, 20 a page, with search, a month
  * and filters. Read-only unless `actions` is given. Must be rendered inside
- * AdminLayout (for toasts).
+ * AdminLayout (for toasts). The same list is the Resolved & history tab
+ * (`variant="resolved"`): ended notices only, in compact rows.
  *
  * The list is paged and filtered by the server (GET /api/status-notices/history);
  * days, page buttons and wording come from lib/status-history.ts, the same rules
  * the public status page uses.
  */
-export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryProps = {}) {
+export default function UpdateHistory({ actions, version = 0, variant = "full", visible = true }: UpdateHistoryProps = {}) {
+  const words = WORDS[variant];
+  const endedOnly = variant === "resolved";
+  // Changes made while this list is not showing are caught up with when it next shows, in one request.
+  const [seenVersion, setSeenVersion] = useState(version);
+  const caughtUp = historyVersion(seenVersion, version, visible);
+  if (caughtUp !== seenVersion) setSeenVersion(caughtUp);
   const toast = useToast();
   const [filters, setFilters] = useState<HistoryFilters>(NO_FILTERS);
   const [search, setSearch] = useState("");
   const [monthText, setMonthText] = useState("");
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useState<HistoryResult | null>(null);
   const [last, setLast] = useState<HistoryAnswer | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [timelines, setTimelines] = useState<Record<string, Timeline>>({});
   const topRef = useRef<HTMLDivElement>(null);
   const countRef = useRef<HTMLParagraphElement>(null);
   const focusWhenLoaded = useRef(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusWasInList = useRef(false);
 
   const monthProblem = monthText !== "" && !MONTH_KEY.test(monthText);
 
@@ -141,28 +114,32 @@ export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryPro
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const requestKey = `${historyUrl(filters)}#${attempt}#${version}`;
+  const url = historyUrl(filters, endedOnly);
+  const requestKey = `${url}#${attempt}#${seenVersion}`;
   useEffect(() => {
     const controller = new AbortController();
-    void fetchHistory(filters, controller.signal).then((fetched) => {
+    void fetchHistory(filters, controller.signal, endedOnly).then((fetched) => {
       if (controller.signal.aborted) return;
       if (fetched.ok) {
-        setResult({ key: requestKey, load: { state: "ready", answer: fetched.answer, now: Date.now() } });
+        setResult({ key: requestKey, url, load: { state: "ready", answer: fetched.answer, now: Date.now() } });
         setLast(fetched.answer);
       } else {
-        setResult({ key: requestKey, load: { state: "error", message: fetched.message } });
+        setResult({ key: requestKey, url, load: { state: "error", message: fetched.message } });
       }
     });
     return () => controller.abort();
-  }, [filters, requestKey]);
-  const load: Load = result !== null && result.key === requestKey ? result.load : { state: "loading" };
+  }, [filters, endedOnly, requestKey, url]);
+  // Read again after a change elsewhere: the rows on screen stay until the new answer replaces them (shownHistoryLoad).
+  const { load, refreshing } = shownHistoryLoad(result, requestKey, url);
 
   // After a change saved elsewhere on the screen, every open timeline is read again
   // (a timeline closed meanwhile stays closed; one that cannot be re-read keeps what it shows).
   const openIds = useRef<string[]>([]);
   useEffect(() => { openIds.current = Object.keys(timelines); }, [timelines]);
+  const firstVersion = useRef(seenVersion);
   useEffect(() => {
-    if (version === 0) return;
+    if (seenVersion === firstVersion.current) return;
+    firstVersion.current = seenVersion;
     let cancelled = false;
     for (const id of openIds.current) {
       void fetchTimeline(id).then((fetched) => {
@@ -171,7 +148,7 @@ export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryPro
       });
     }
     return () => { cancelled = true; };
-  }, [version]);
+  }, [seenVersion]);
 
   const change = (patch: Partial<HistoryFilters>) => setFilters((previous) => ({ ...previous, ...patch, page: patch.page ?? 1 }));
   const goToPage = (page: number) => {
@@ -220,11 +197,20 @@ export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryPro
     if (answer !== null) countRef.current?.focus({ preventScroll: true });
   }, [answer, isLoading]);
 
+  // A change can take the focused control away (a reopened notice leaves the
+  // resolved list; a removed one loses its buttons). Focus then goes to the count
+  // line instead of being dropped at the top of the page.
+  useEffect(() => {
+    if (!focusWasInList.current || document.activeElement !== document.body) return;
+    focusWasInList.current = false;
+    countRef.current?.focus({ preventScroll: true });
+  }, [answer, timelines]);
+
   return (
     <div ref={topRef}>
-      <form className={styles.bar} role="search" aria-label="Search and filter the update history" onSubmit={(event) => event.preventDefault()}>
+      <form className={styles.bar} role="search" aria-label={words.region} onSubmit={(event) => event.preventDefault()}>
         <label className={`${styles.field} ${styles.grow}`}>
-          Search
+          {words.search}
           <input
             type="search"
             className={`form-control ${styles.control}`}
@@ -266,17 +252,23 @@ export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryPro
         </label>
         {filtered && <button type="button" className={`btn btn-outline-secondary ${styles.clear}`} onClick={clear}>Clear filters</button>}
       </form>
-      <p className="form-text mt-0 mb-0" id="history-search-help">Search looks in the area, places, services and every message of an update.</p>
+      <p className="form-text mt-0 mb-0" id="history-search-help">{words.searchHelp}</p>
       <p className={`form-text mt-0 mb-0 ${monthProblem ? "text-danger" : ""}`} id="history-month-help">
         {monthProblem ? "Enter the month as year and month, for example 2026-12." : "Leave the month empty to see all time."}
       </p>
 
       <p className={styles.count} role="status" aria-live="polite" ref={countRef} tabIndex={-1}>
-        {isLoading ? "Loading updates…"
+        {isLoading ? words.loading
           : answer === null ? ""
-          : answer.history.total === 0 ? "No updates found."
-          : `${pageRangeLabel(answer.history)}${filters.month !== "" ? ` · ${monthLabel(filters.month)}` : ""}`}
+          : answer.history.total === 0 ? words.none
+          : `${endedOnly ? resolvedCountLabel(answer.history) : pageRangeLabel(answer.history)}${filters.month !== "" ? ` · ${monthLabel(filters.month)}` : ""}`}
       </p>
+      {endedOnly && (
+        <p className="small mb-0">
+          <Link className={rowStyles.textLink} href={FULL_HISTORY_PATH}>Full update history</Link>
+          <span className="text-muted"> lists everything ever posted, open and removed notices included.</span>
+        </p>
+      )}
 
       {isError && (
         <div className="alert alert-danger d-flex flex-wrap align-items-center gap-3 mt-3" role="alert">
@@ -287,22 +279,27 @@ export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryPro
 
       {answer !== null && answer.history.total === 0 && (
         <div className={styles.empty}>
-          <strong>{filtered ? "No updates match these filters." : "No updates have been posted yet."}</strong>
+          <strong>{filtered ? words.noMatch : words.emptyTitle}</strong>
           <br />
-          {filtered ? "Clear a filter to see more." : "Updates appear here as soon as one is posted."}
+          {filtered ? "Clear a filter to see more." : words.emptyText}
         </div>
       )}
 
-      <div aria-busy={isLoading}>
+      <div
+        ref={listRef}
+        aria-busy={isLoading || refreshing}
+        onFocus={() => { focusWasInList.current = true; }}
+        onBlur={(event) => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusWasInList.current = false; }}
+      >
         {answer !== null && load.state === "ready" && answer.history.days.map((day) => (
           <div key={day.day}>
             <h2 className={styles.day}>
               {dayLabel(day.day, answer.today)}
-              <span className={styles.dayCount}>{day.rows.length} {day.rows.length === 1 ? "entry" : "entries"}</span>
+              <span className={styles.dayCount}>{day.rows.length} {words.perDay[day.rows.length === 1 ? 0 : 1]}</span>
             </h2>
-            <ul className={styles.list}>
+            <ul className={endedOnly ? rowStyles.rows : styles.list}>
               {day.rows.map((row) => (
-                <HistoryRow key={row.id} row={row} now={load.now} timeline={timelines[row.id]} actions={actions} onToggle={() => toggleTimeline(row.id)} />
+                <HistoryRow key={row.id} row={row} now={load.now} timeline={timelines[row.id]} actions={actions} variant={variant} onToggle={() => toggleTimeline(row.id)} />
               ))}
             </ul>
           </div>
@@ -310,7 +307,7 @@ export default function UpdateHistory({ actions, version = 0 }: UpdateHistoryPro
       </div>
 
       {shown !== null && shown.history.pages > 1 && !isError && (
-        <nav className={styles.pager} aria-label="Pages of the update history">
+        <nav className={styles.pager} aria-label={words.pager}>
           <button type="button" className={styles.pageButton} disabled={shown.history.page <= 1} onClick={() => goToPage(shown.history.page - 1)}>
             Newer
           </button>

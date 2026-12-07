@@ -39,9 +39,18 @@
   outline: 3px solid var(--bs-primary);
   outline-offset: -3px;
 }
-.chip:focus-visible {
+.chip:focus-visible,
+.panel:focus-visible,
+.textLink:focus-visible {
   outline: 3px solid var(--bs-primary);
   outline-offset: 2px;
+}
+.textLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 700;
+  text-underline-offset: 3px;
 }
 
 .panelNarrow { max-width: 760px; }
@@ -49,7 +58,8 @@
   margin: 0 0 16px;
   padding: 10px 14px;
   font-size: 14px;
-  color: var(--bs-secondary-color);
+  /* Body colour: the muted colour falls short of 4.5:1 on this tinted background. */
+  color: var(--bs-body-color);
   background: var(--bs-tertiary-bg);
   border: 1px solid var(--bs-border-color);
   border-radius: 8px;
@@ -99,7 +109,6 @@
   background: var(--bs-body-color);
   border-color: var(--bs-body-color);
 }
-.chip[aria-pressed="true"]::before { content: "✓ "; }
 .chipCount {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -116,7 +125,10 @@
 }
 
 /* ── Rows ─────────────────────────────────────────────────────────────────── */
+/* The list is the container its rows measure: the admin sidebar takes width the
+   viewport does not know about, so the rows fold by the room they really have. */
 .rows {
+  container-type: inline-size;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -203,10 +215,27 @@
 }
 .chevron { color: var(--bs-secondary-color); }
 .rowButton[aria-expanded="true"] .chevron { transform: rotate(180deg); }
-/* In line with the title column of the row above. */
 .expanded {
-  padding: 16px 16px 20px 164px;
+  padding: 16px 16px 20px;
   border-top: 1px solid var(--bs-border-color);
+}
+/* With room to spare, in line with the title column of the row above. */
+@container (min-width: 1000px) {
+  .expanded { padding-left: 164px; }
+  .historyButton + .expanded { padding-left: 236px; }
+}
+
+/* A row of Resolved & history: the time it was posted comes first. */
+.historyButton { grid-template-columns: 56px 132px minmax(0, 1fr) auto 20px; }
+.rowTime {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+.rowType {
+  font-size: 13px;
+  color: var(--bs-secondary-color);
 }
 
 /* ── Empty ────────────────────────────────────────────────────────────────── */
@@ -226,18 +255,21 @@
 }
 .empty .button { margin-top: 16px; }
 
-@media (max-width: 720px) {
-  .rowButton {
+@container (max-width: 720px) {
+  .rowButton,
+  .historyButton {
     grid-template-columns: minmax(0, 1fr) 20px;
     padding: 12px 16px;
   }
-  .stat, .rowMain, .rowMeta { grid-column: 1; }
+  .rowTime, .stat, .rowMain, .rowMeta { grid-column: 1; }
   .rowMeta { justify-content: flex-start; }
   .chevron {
-    grid-row: 1 / 4;
+    grid-row: 1 / 5;
     grid-column: 2;
   }
-  .expanded { padding: 16px; }
+}
+
+@media (max-width: 720px) {
   .tab { padding: 0 12px; }
 }
 

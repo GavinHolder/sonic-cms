@@ -1,6 +1,6 @@
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
 import { parseStoredNotices, type Notice, type NoticeCategory } from "@/lib/status-notices";
-import { MONTH_KEY, pageInfo, ADMIN_HISTORY_PAGE_SIZE } from "@/lib/status-history";
+import { MONTH_KEY, pageInfo, pageRangeLabel, ADMIN_HISTORY_PAGE_SIZE, type PageInfo } from "@/lib/status-history";
 import type { HistoryNoticeRow, HistoryPage } from "@/lib/status-history-server";
 
 export interface HistoryFilters {
@@ -19,13 +19,18 @@ export function hasFilters(filters: HistoryFilters): boolean {
   return filters.month !== "" || filters.q.trim() !== "" || filters.category !== "" || filters.service !== "";
 }
 
-/** The address of one page of the history. Empty filters are left out; a month that is not "YYYY-MM" is not sent. */
-export function historyUrl(filters: HistoryFilters): string {
+/**
+ * The address of one page of the history. Empty filters are left out; a month
+ * that is not "YYYY-MM" is not sent. `ended` asks for ended notices only (the
+ * Resolved & history tab); it is not a filter the user sets, so "Clear filters" keeps it.
+ */
+export function historyUrl(filters: HistoryFilters, ended = false): string {
   const params = new URLSearchParams({ page: String(Math.max(1, Math.floor(filters.page) || 1)) });
   if (MONTH_KEY.test(filters.month)) params.set("month", filters.month);
   if (filters.q.trim() !== "") params.set("q", filters.q.trim());
   if (filters.category !== "") params.set("category", filters.category);
   if (filters.service !== "") params.set("service", filters.service);
+  if (ended) params.set("ended", "1");
   return `/api/status-notices/history?${params.toString()}`;
 }
 
@@ -54,10 +59,10 @@ const isRow = (value: unknown): value is HistoryNoticeRow =>
   typeof value.updateCount === "number" && Array.isArray(value.services);
 
 /** One page of GET /api/status-notices/history. Never throws. */
-export async function fetchHistory(filters: HistoryFilters, signal?: AbortSignal): Promise<HistoryLoad> {
+export async function fetchHistory(filters: HistoryFilters, signal?: AbortSignal, ended = false): Promise<HistoryLoad> {
   const failed = "The history could not be loaded. Try again.";
   try {
-    const res = await fetchWithRefresh(historyUrl(filters), { signal });
+    const res = await fetchWithRefresh(historyUrl(filters, ended), { signal });
     if (!res.ok) return { ok: false, message: await errorMessage(res, failed) };
     const json: unknown = await res.json();
     const data = isRecord(json) ? json.data : null;
@@ -80,6 +85,43 @@ export async function fetchHistory(filters: HistoryFilters, signal?: AbortSignal
   } catch {
     return { ok: false, message: signal?.aborted ? "" : "The server could not be reached. Check your connection and try again." };
   }
+}
+
+// ── What the list shows while a request is running ──────────────────────────
+
+export type HistoryShown = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; answer: HistoryAnswer; now: number };
+
+/** The answer to one request. `key` names the request (address + attempt + version); `url` is its address alone. */
+export interface HistoryResult { key: string; url: string; load: Exclude<HistoryShown, { state: "loading" }> }
+
+/**
+ * What the list shows for the request `key` to the address `url`:
+ * - its own answer once it has arrived;
+ * - while it runs, the rows already on screen when they are for the SAME address
+ *   (the list is only being read again after a change elsewhere): nothing is
+ *   swapped for "Loading…", so the rows, focus and scroll stay where they are;
+ * - otherwise "loading" (another page or filter, a retry after a failure, the first load).
+ */
+export function shownHistoryLoad(result: HistoryResult | null, key: string, url: string): { load: HistoryShown; refreshing: boolean } {
+  if (result !== null && result.key === key) return { load: result.load, refreshing: false };
+  if (result !== null && result.url === url && result.load.state === "ready") return { load: result.load, refreshing: true };
+  return { load: { state: "loading" }, refreshing: false };
+}
+
+/**
+ * The version the history has caught up with. It only moves while the history is
+ * on screen, so changes made on another tab cost no request until the history is
+ * looked at again, and then exactly one.
+ */
+export function historyVersion(seen: number, version: number, visible: boolean): number {
+  return visible ? version : seen;
+}
+
+/** "3 resolved notices, newest first"; with more than one page, "53 resolved notices, newest first · Showing 21 to 40 of 53". "" for none. */
+export function resolvedCountLabel(info: PageInfo): string {
+  if (info.total === 0) return "";
+  const count = `${info.total} resolved ${info.total === 1 ? "notice" : "notices"}, newest first`;
+  return info.pages > 1 ? `${count} · ${pageRangeLabel(info)}` : count;
 }
 
 export interface TimelineAnswer { notice: Notice; postedBy: string; deleted: boolean; deletedAt: string | null }

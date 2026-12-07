@@ -1,11 +1,14 @@
+import { THREAD_UPDATES_SHOWN_OPEN, threadRows } from "@/lib/network-status";
 import {
   NOTICE_CATEGORIES,
   badgedCardTitle,
-  maintenancePhase,
+  noticeEndedAt,
   noticePlaceNames,
   noticeThread,
   type Notice,
   type NoticeCategory,
+  type NoticeEntry,
+  type ThreadLabel,
 } from "@/lib/status-notices";
 
 /**
@@ -60,11 +63,12 @@ export function tabLabel(tab: NoticeTab, activeCount: number | null): { name: st
 // ── The Active list ─────────────────────────────────────────────────────────
 
 /**
- * True while a notice is still running for visitors: open, and not a maintenance
- * notice the 24-hour safety net already shows as completed (maintenancePhase).
+ * True while a notice is still running for visitors. THE one rule is noticeEndedAt
+ * (lib/status-notices.ts): not resolved, and not maintenance the 24-hour safety
+ * net already shows as completed. The history's "ended" filter is its opposite.
  */
 export function isCurrentNotice(notice: Notice, now: number): boolean {
-  return notice.status === "open" && !(notice.category === "maintenance" && maintenancePhase(notice, now) === "completed");
+  return noticeEndedAt(notice, now) === null;
 }
 
 /** When the newest message of a notice was written (ISO), by the one thread rule; "" when it has no messages. */
@@ -74,13 +78,68 @@ export function lastUpdateAt(notice: Notice): string {
   return (thread.items[thread.items.length - 1]?.entry ?? thread.opening).at;
 }
 
-/** The notices of the Active tab: the current ones, latest update first. Equal or unreadable times keep their stored order. */
+/**
+ * The notices of the Active tab: the current ones, latest update first. Equal
+ * times keep their stored order; a notice whose time cannot be read (or that has
+ * no message) goes last, in stored order.
+ */
 export function activeNotices(notices: readonly Notice[], now: number): Notice[] {
   return notices
     .filter((notice) => isCurrentNotice(notice, now))
-    .map((notice, index) => ({ notice, index, ms: Date.parse(lastUpdateAt(notice)) }))
-    .sort((a, b) => (Number.isNaN(a.ms) || Number.isNaN(b.ms) ? 0 : b.ms - a.ms) || a.index - b.index)
+    .map((notice, index) => {
+      const ms = Date.parse(lastUpdateAt(notice));
+      return { notice, index, ms: Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms };
+    })
+    .sort((a, b) => (a.ms === b.ms ? 0 : b.ms - a.ms) || a.index - b.index)
     .map((item) => item.notice);
+}
+
+/** The heading of a row of the Active tab, and of everything that names that row (its places show as badges beside it). */
+export const activeRowTitle = badgedCardTitle;
+
+// ── A notice's thread ───────────────────────────────────────────────────────
+
+export interface NoticeMessageRow {
+  entry: NoticeEntry;
+  /** The word on the badge; null for the first post, which has none. */
+  label: ThreadLabel | null;
+  /** The dot on the timeline: the closing message, the newest update, or a plain one. */
+  marker: "resolved" | "latest" | null;
+}
+
+/**
+ * The messages of a notice as every admin thread lists them: NEWEST FIRST, the
+ * first post last. Which message is an update and which closes the notice is
+ * noticeThread's rule; the order and what folds away is threadRows', the public
+ * status page's rule. Nothing about either is decided here.
+ *
+ * `fold` (a row of the Active tab) holds older messages back as the public page
+ * does for a current incident; otherwise every message is in `shown`.
+ * `earlier` is filled only when `expanded`. Null when there are no messages.
+ */
+export function noticeMessageRows(
+  notice: Pick<Notice, "status" | "entries">,
+  fold: boolean,
+  expanded: boolean,
+): { hidden: number; shown: NoticeMessageRow[]; earlier: NoticeMessageRow[] } | null {
+  const thread = noticeThread(notice);
+  if (thread === null) return null;
+  // Time order (0 = the first post): threadRows names each row by this position.
+  const messages = [thread.opening, ...thread.items.map((item) => item.entry)];
+  const rows = threadRows(
+    {
+      opening: { text: thread.opening.text, at: thread.opening.at },
+      updates: thread.items.map(({ entry, label }) => ({ text: entry.text, at: entry.at, label })),
+      collapsedCount: fold ? THREAD_UPDATES_SHOWN_OPEN : Math.max(1, thread.items.length),
+    },
+    expanded,
+  );
+  const toRow = (row: { label: ThreadLabel | null; position: number }): NoticeMessageRow => ({
+    entry: messages[row.position],
+    label: row.label,
+    marker: row.label === "RESOLVED" ? "resolved" : row.label !== null && row.position === thread.items.length ? "latest" : null,
+  });
+  return { hidden: rows.hidden, shown: rows.shown.map(toRow), earlier: rows.earlier.map(toRow) };
 }
 
 export interface ActiveFilter {
@@ -103,7 +162,7 @@ export function matchesActiveFilter(notice: Notice, filter: ActiveFilter): boole
   if (filter.categories.length > 0 && !filter.categories.includes(notice.category)) return false;
   const q = filter.q.trim().toLowerCase();
   if (q === "") return true;
-  const haystack = [badgedCardTitle(notice), ...notice.services, ...noticePlaceNames(notice), ...notice.entries.map((entry) => entry.text)];
+  const haystack = [activeRowTitle(notice), ...notice.services, ...noticePlaceNames(notice), ...notice.entries.map((entry) => entry.text)];
   return haystack.join("\n").toLowerCase().includes(q);
 }
 

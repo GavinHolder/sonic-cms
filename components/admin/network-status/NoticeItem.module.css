@@ -3,7 +3,7 @@
    one. Colours come from the Bootstrap variables the admin already uses. */
 
 .thread {
-  margin: 4px 0 0;
+  margin: 16px 0 0;
   padding: 0 0 0 22px;
   list-style: none;
   border-left: 2px solid var(--bs-border-color);
@@ -110,6 +110,7 @@
 
 /* Inside a row of the Active tab (no card frame): details above, actions below. */
 .embeddedHead { margin-bottom: 12px; }
+.embeddedThread { margin-top: 4px; }
 .embeddedActions { margin-top: 16px; }
 
 @media (max-width: 575.98px) {

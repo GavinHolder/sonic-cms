@@ -646,8 +646,9 @@ export interface ThreadRow {
  * ASSUMPTIONS: `thread.updates` is oldest first with the closing message last
  * (cardThread / noticeThread). Messages with the same time keep that stored
  * order, so the one stored later is listed above the other.
- * Only the public page's order: the API answer, the admin list, Telegram and the
- * notice bar read noticeThread and are not affected.
+ * The order of the public page and of every thread in the admin (NoticeItem).
+ * The API answer, Telegram and the notice bar read noticeThread and are not
+ * affected.
  */
 export function threadRows(thread: StatusCardThread, expanded: boolean): { hidden: number; shown: ThreadRow[]; earlier: ThreadRow[] } {
   const newestFirst: ThreadRow[] = [
