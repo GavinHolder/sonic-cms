@@ -20,6 +20,9 @@ import {
 } from "@/lib/status-notices";
 import { fetchPlaceChoices, localInputToIso, type PlaceChoices } from "./noticeClient";
 import PlacePicker, { type PlaceGroup } from "./PlacePicker";
+import MediaPicker from "./MediaPicker";
+import { mediaIdsField, waitingReason } from "./noticeMediaRules";
+import { useNoticeMediaUploads } from "./useNoticeMediaUploads";
 
 interface NoticeFormProps {
   /** Service names staff can pick (feed services, then the extra services). */
@@ -116,7 +119,9 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
 
   const kinds = draft.category === "" ? [] : KINDS_BY_CATEGORY[draft.category];
   const isMaintenance = draft.category === "maintenance";
-  const reason = missing(draft);
+  // Photos upload as they are chosen; the notice cannot be posted while one is still on its way.
+  const uploads = useNoticeMediaUploads();
+  const reason = missing(draft) ?? waitingReason(uploads.pending);
   const atLimit = draft.services.length >= MAX_NOTICE_SERVICES;
 
   const toggleService = (name: string, on: boolean) => {
@@ -142,8 +147,13 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
       },
       text: draft.text,
       ...(isMaintenance ? { scheduledStart: localInputToIso(draft.start), scheduledEnd: localInputToIso(draft.end) } : {}),
+      // No photos chosen = no `mediaIds` key: the request is what it always was.
+      ...mediaIdsField([], uploads.mediaIds),
     });
-    if (posted) setDraft(EMPTY);
+    if (posted) {
+      setDraft(EMPTY);
+      uploads.reset();
+    }
   };
 
   return (
@@ -312,6 +322,10 @@ export default function NoticeForm({ services, busy, onPost }: NoticeFormProps) 
           <div className="form-text" id="noticeTextCount" style={{ fontVariantNumeric: "tabular-nums" }}>
             {draft.text.length} of {MAX_NOTICE_TEXT} characters
           </div>
+        </div>
+
+        <div className="mb-3">
+          <MediaPicker uploads={uploads} idBase={`${serviceIdBase}-new`} disabled={busy} />
         </div>
 
         <div className="d-flex flex-wrap align-items-center gap-3">

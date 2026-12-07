@@ -1,0 +1,207 @@
+/* Photos on a status message in the admin: the box for adding them
+   (MediaPicker.tsx) and the thumbnails under a posted message
+   (NoticeMediaStrip.tsx). Colours come from the Bootstrap variables the admin
+   already uses. Nothing here animates. */
+
+.picker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.label {
+  font-weight: 600;
+}
+
+/* The drop area: a real file input (kept focusable, only visually hidden) and its label, styled as the button. */
+.drop {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+  background: var(--bs-body-bg);
+  border: 2px dashed var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg, 8px);
+}
+/* While files are dragged over it the border turns solid and the text changes, so colour is not the only cue. */
+.dropActive {
+  border-style: solid;
+  border-color: var(--bs-primary);
+  background: var(--bs-primary-bg-subtle, var(--bs-body-bg));
+}
+.input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.choose {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  cursor: pointer;
+}
+.input:focus-visible + .choose {
+  outline: 3px solid var(--bs-primary);
+  outline-offset: 2px;
+}
+.input:disabled + .choose {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.limits {
+  flex: 1 1 200px;
+  font-size: 13.5px;
+  color: var(--bs-secondary-color);
+}
+
+.hint,
+.note {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--bs-secondary-color);
+}
+.note {
+  font-weight: 600;
+  color: var(--bs-body-color);
+}
+
+.files {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px;
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg, 8px);
+}
+.mini {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 48px;
+  overflow: hidden;
+  font-size: 20px;
+  color: var(--bs-secondary-color);
+  background: var(--bs-tertiary-bg, var(--bs-secondary-bg));
+  border-radius: 6px;
+}
+.mini img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.name {
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.status {
+  font-size: 13px;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+/* A failed row also starts with an icon and the words "Not added." */
+.statusFailed {
+  font-weight: 600;
+  color: var(--bs-danger-text-emphasis, #58151c);
+}
+.statusReady {
+  color: var(--bs-success-text-emphasis, #0a3622);
+}
+.bar {
+  height: 6px;
+  margin-top: 2px;
+  overflow: hidden;
+  background: var(--bs-secondary-bg);
+  border-radius: 3px;
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--bs-primary);
+}
+.retry {
+  justify-self: start;
+  min-width: 44px;
+  min-height: 44px;
+  margin-top: 4px;
+}
+.remove {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 16px;
+  color: var(--bs-body-color);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
+.remove:hover:not(:disabled) { background: var(--bs-secondary-bg); }
+.remove:active:not(:disabled) { background: var(--bs-tertiary-bg, var(--bs-secondary-bg)); }
+.remove:disabled { opacity: 0.45; cursor: not-allowed; }
+.remove:focus-visible,
+.thumb:focus-visible {
+  outline: 3px solid var(--bs-primary);
+  outline-offset: 2px;
+}
+
+/* Thumbnails under a posted message. */
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.thumb {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 72px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--bs-secondary-color);
+  text-align: center;
+  text-decoration: none;
+  background: var(--bs-tertiary-bg, var(--bs-secondary-bg));
+  border: 1px solid var(--bs-border-color);
+  border-radius: 8px;
+}
+.thumb:hover { border-color: var(--bs-body-color); }
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (max-width: 400px) {
+  .thumb { width: 80px; height: 60px; }
+}
