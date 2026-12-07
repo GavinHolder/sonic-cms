@@ -216,6 +216,10 @@ jobs:
 
     steps:
       - name: Redeploy stack
+        env:
+          # Optional repository variable. When set, the recreated app container gets
+          # it as ADMIN_ALLOWED_ORIGINS; when empty, the container's env is cloned as is.
+          ADMIN_ALLOWED_ORIGINS: ${{ vars.ADMIN_ALLOWED_ORIGINS }}
         run: |
           # Skip if secrets not configured
           if [ -z "${{ secrets.PORTAINER_URL }}" ] || [ -z "${{ secrets.PORTAINER_PASSWORD }}" ]; then
@@ -364,9 +368,11 @@ jobs:
               # Docker's own container-level Env (KEY=value strings) is already the
               # exact live config — no need to reconvert Portainer's stack-level
               # {name,value} pairs from earlier in this script.
-              CREATE_BODY=$(echo "$CURRENT_CONTAINER" | jq -c --arg img "${{ env.IMAGE }}:latest" '{
+              CREATE_BODY=$(echo "$CURRENT_CONTAINER" | jq -c --arg img "${{ env.IMAGE }}:latest" --arg origins "${ADMIN_ALLOWED_ORIGINS:-}" '{
                 Image: $img,
-                Env: .Config.Env,
+                Env: (if $origins == "" then .Config.Env
+                      else ((.Config.Env // []) | map(select(startswith("ADMIN_ALLOWED_ORIGINS=") | not))) + ["ADMIN_ALLOWED_ORIGINS=" + $origins]
+                      end),
                 Labels: .Config.Labels,
                 ExposedPorts: .Config.ExposedPorts,
                 HostConfig: {
