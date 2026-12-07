@@ -181,10 +181,8 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** There is no caption field, so a photo is described by its place in the message. */
-export function photoAlt(index: number, total: number): string {
-  return total <= 1 ? "Photo attached to this update" : `Photo ${index + 1} of ${total} attached to this update`;
-}
+/** How a photo is described. One rule for the admin and the public page: lib/notice-media-view.ts. */
+export { photoAlt } from "@/lib/notice-media-view";
 
 /** Why the message cannot be sent yet because of its photos, or null. */
 export function waitingReason(pending: number): string | null {

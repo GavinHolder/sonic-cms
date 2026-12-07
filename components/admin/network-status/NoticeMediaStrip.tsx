@@ -3,14 +3,15 @@
 import { useState } from "react";
 import type { NoticeMedia } from "@/lib/status-notices-media-model";
 import { adminNoticeMediaUrl } from "@/lib/status-notices-media-urls";
-import { photoAlt } from "./noticeMediaRules";
+import { photoAlt, withFailedPhoto } from "@/lib/notice-media-view";
+import NoticePhoto from "@/components/network-status/NoticePhoto";
 import styles from "./NoticeMedia.module.css";
 
 /**
  * The photos of one posted message in the admin thread: small thumbnails, each
  * a link that opens the full photo in a new tab. Staff addresses, so photos on
- * a removed notice still show here. A plain <img> on purpose: these addresses
- * must never go through the image optimizer (lib/status-notices-media-urls.ts).
+ * a removed notice still show here. The image itself is the one shared with the
+ * public status page (components/network-status/NoticePhoto.tsx).
  */
 export default function NoticeMediaStrip({ media }: { media: readonly NoticeMedia[] }) {
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
@@ -26,15 +27,12 @@ export default function NoticeMediaStrip({ media }: { media: readonly NoticeMedi
               {broken.has(item.id) ? (
                 <span><span className="visually-hidden">{alt}: </span>Not available</span>
               ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <NoticePhoto
                   src={adminNoticeMediaUrl(item.id, "thumb")}
                   alt={alt}
                   width={96}
                   height={72}
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => setBroken((before) => new Set(before).add(item.id))}
+                  onFailed={() => setBroken((before) => withFailedPhoto(before, item.id))}
                 />
               )}
               <span className="visually-hidden"> (opens in a new tab)</span>

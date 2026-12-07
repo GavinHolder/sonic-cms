@@ -29,6 +29,7 @@ import { maintenanceWindow } from "@/lib/maintenance-window";
 import AreaBadges from "./AreaBadges";
 import IncidentThread from "./IncidentThread";
 import MaintenanceBand from "./MaintenanceBand";
+import NoticeMediaStrip from "./NoticeMediaStrip";
 import ResolvedHistory from "./ResolvedHistory";
 import { useResolvedHistory } from "./useResolvedHistory";
 import styles from "./network-status.module.css";
@@ -121,6 +122,7 @@ function IncidentCard({ card, expanded, onToggle }: IncidentCardProps) {
               {entry.at !== null ? <LocalTime iso={entry.at} /> : entry.timeLabel}
             </span>
             <p className={styles.entryText}>{entry.text}</p>
+            <NoticeMediaStrip media={entry.media} />
           </div>
         ))}
       </div>

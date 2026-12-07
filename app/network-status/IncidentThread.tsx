@@ -3,6 +3,8 @@
 import { useId } from "react";
 import { earlierUpdatesLabel, threadRows, type StatusCardThread, type ThreadRow } from "@/lib/network-status";
 import LocalTime from "@/components/network-status/LocalTime";
+import { threadRowMedia } from "@/lib/notice-media-view";
+import NoticeMediaStrip from "./NoticeMediaStrip";
 import styles from "./network-status.module.css";
 
 interface IncidentThreadProps {
@@ -16,7 +18,7 @@ interface IncidentThreadProps {
  * One stretch of the thread, newest first: its updates on a timeline, and the
  * first post (which has no badge) under them when it is part of the stretch.
  */
-function Rows({ rows, latest, label }: { rows: ThreadRow[]; latest: number | null; label: string }) {
+function Rows({ thread, rows, latest, label }: { thread: StatusCardThread; rows: ThreadRow[]; latest: number | null; label: string }) {
   const updates = rows.filter((row) => row.label !== null);
   const opening = rows.find((row) => row.label === null);
   return (
@@ -33,6 +35,8 @@ function Rows({ rows, latest, label }: { rows: ThreadRow[]; latest: number | nul
                   <span className={styles.updateTime}><LocalTime iso={update.at} /></span>
                 </div>
                 <p className={styles.entryText}>{update.text}</p>
+                {/* Renders nothing at all for a message without photos. */}
+                <NoticeMediaStrip media={threadRowMedia(thread, update.position)} />
               </li>
             );
           })}
@@ -42,6 +46,7 @@ function Rows({ rows, latest, label }: { rows: ThreadRow[]; latest: number | nul
         <div className={styles.entry}>
           <span className={styles.entryTime}><LocalTime iso={opening.at} /></span>
           <p className={styles.entryText}>{opening.text}</p>
+          <NoticeMediaStrip media={threadRowMedia(thread, opening.position)} />
         </div>
       )}
     </>
@@ -66,7 +71,7 @@ export default function IncidentThread({ thread, expanded, onToggle }: IncidentT
 
   return (
     <>
-      <Rows rows={shown} latest={latest} label="Updates on this incident, newest first" />
+      <Rows thread={thread} rows={shown} latest={latest} label="Updates on this incident, newest first" />
 
       {/* Stays in place as a toggle, under the newest updates, so keyboard focus is never lost when the list grows below it. */}
       {hidden > 0 && (
@@ -75,7 +80,7 @@ export default function IncidentThread({ thread, expanded, onToggle }: IncidentT
             {expanded ? "Hide earlier updates" : earlierUpdatesLabel(hidden)}
           </button>
           <div id={earlierId} className={styles.earlier} hidden={!expanded}>
-            <Rows rows={earlier} latest={null} label="Earlier updates on this incident, newest first" />
+            <Rows thread={thread} rows={earlier} latest={null} label="Earlier updates on this incident, newest first" />
           </div>
         </>
       )}
