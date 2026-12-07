@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-07] v1.90.0 — Add photos to status notices from the admin
+
+### Added
+- Staff can add photos when posting a network status notice, adding an update, or correcting a message: a "Photos (optional)" box with "Choose files" and drag and drop. JPG, PNG or WebP, up to 8 MB each, up to 4 per message.
+- Each photo uploads as soon as it is chosen, one at a time, with its own progress bar, a Retry button when an upload fails and a Remove button. The message cannot be posted while a photo is still uploading, and the page says so.
+- Every refusal is explained in plain words with what to do next: wrong file type, too large, unreadable photo, too many uploads, daily limit, server out of space, session expired, connection lost or offline.
+- When correcting a message, the photos it already has are listed and can be removed, and new ones can be added.
+- In the admin, photos on a posted message show as small thumbnails under it; pressing one opens the full photo in a new tab.
+
+### Notes
+- Posting, updating or correcting a message without touching photos sends exactly the same request as before.
+- No server, API or database change. Visitors do not see photos yet: the public status page gets its thumbnails and viewer in a later release.
+- A closing ("resolved") message cannot carry photos.
+
+---
+
 ## [2026-12-07] v1.89.0 — Admin Network Status page in three tabs
 
 ### Changed
