@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-07] v1.89.0 — Admin Network Status page in three tabs
+
+### Changed
+- The admin Network Status page is reorganised into three tabs, so it no longer grows into one endless page: **New notice** (the same form), **Active** (one compact line per open notice, latest update first, with search and filters; pressing a line opens its thread and actions in place) and **Resolved & history** (every notice that has ended, with its timeline, Reopen and Delete).
+- The selected tab is kept in the address (`?tab=new`, `?tab=history`), so a reload or a shared link opens the same tab.
+- Threads in the admin now read newest first, with the original post last, the same as the public status page. On the Active tab older messages fold away behind "Show N earlier updates".
+- Reopen and Delete for a resolved notice moved from the old "Resolved" list to the notice's timeline on the Resolved & history tab.
+
+### Notes
+- Every action works as before: post, add an update, correct a message, change maintenance times, mark resolved (with the closing message), reopen and delete. Telegram posting and the public status page are unchanged.
+- The standalone Update history page (everything ever posted, open and removed notices included) is still there, linked from the Resolved & history tab.
+- No database change. The history API gains one optional read-only filter (`ended=1`); without it, its answers are unchanged.
+
+---
+
 ## [2026-12-04] v1.88.0 — Groundwork for photos on status posts
 
 ### Added

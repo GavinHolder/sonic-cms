@@ -1,10 +1,11 @@
 {
-  "version": "1.88.0",
+  "version": "1.89.0",
   "upstreamVersion": "1.72.0",
-  "date": "2026-12-04",
+  "date": "2026-12-07",
   "changelog": {
     "features": [
-      "Network status: groundwork for photos on status posts and updates (storage and API only, nothing new to see yet). Photo uploads stay switched off until the admin address setting ADMIN_ALLOWED_ORIGINS is configured"
+      "Admin Network Status page reorganised into three tabs: New notice, Active (one compact line per open notice, opens in place) and Resolved & history. The selected tab is kept in the address",
+      "Admin: notice threads now read newest first, with the original post last, the same as the public status page"
     ],
     "bugfixes": [],
     "breaking": []
