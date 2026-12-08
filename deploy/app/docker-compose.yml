@@ -79,7 +79,7 @@ services:
       - "traefik.http.routers.${APP_NAME:-cms}-backend.tls=true"
       - "traefik.http.routers.${APP_NAME:-cms}-backend.tls.certresolver=letsencrypt"
       - "traefik.http.routers.${APP_NAME:-cms}-backend.service=${APP_NAME:-cms}-svc"
-      - "traefik.http.routers.${APP_NAME:-cms}-backend.middlewares=${APP_NAME:-cms}-admin-redirect"
+      - "traefik.http.routers.${APP_NAME:-cms}-backend.middlewares=${APP_NAME:-cms}-admin-redirect,${APP_NAME:-cms}-noindex"
       # Redirect root/non-admin paths on backend subdomain to /admin/login
       # Note: Go RE2 engine does not support negative lookaheads — redirect only matches root path
       # The Next.js app itself handles /admin/* routing; non-admin deep links will 404 → login redirect via app middleware
@@ -93,6 +93,9 @@ services:
       - "traefik.http.routers.${APP_NAME:-cms}-staging.tls=true"
       - "traefik.http.routers.${APP_NAME:-cms}-staging.tls.certresolver=letsencrypt"
       - "traefik.http.routers.${APP_NAME:-cms}-staging.service=${APP_NAME:-cms}-svc"
+      - "traefik.http.routers.${APP_NAME:-cms}-staging.middlewares=${APP_NAME:-cms}-noindex"
+      # Keep non-canonical hosts (backend, staging) out of search indexes; www/apex are untouched
+      - "traefik.http.middlewares.${APP_NAME:-cms}-noindex.headers.customresponseheaders.X-Robots-Tag=noindex, nofollow"
       # Shared service (both routers point here)
       - "traefik.http.services.${APP_NAME:-cms}-svc.loadbalancer.server.port=3000"
 
