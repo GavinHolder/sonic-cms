@@ -193,15 +193,19 @@ export function computeSeoScore(input: SeoScoreInput): SeoScoreResult {
       passRatio(c.pagesCrawled, c.pagesMissingViewport), 15,
       `${c.pagesCrawled - c.pagesMissingViewport}/${c.pagesCrawled} pages set a viewport`);
 
+    // No images → the check does not apply: it earns nothing and is left out of
+    // the total the content score is measured against (never free credit).
+    const hasImages = clampPos(c.imagesTotal) > 0;
+    const altMax = hasImages ? 20 : 0;
     con += add("image_alt", "Image alt coverage", "content",
-      ratio(c.imagesTotal, c.imagesWithAlt), 20,
-      c.imagesTotal === 0 ? "No images" : `${c.imagesWithAlt}/${c.imagesTotal} images have alt text`);
+      ratio(c.imagesTotal, c.imagesWithAlt), altMax,
+      hasImages ? `${c.imagesWithAlt}/${c.imagesTotal} images have alt text` : "No images — not scored");
 
     con += add("internal_links", "Internal linking", "content",
       ratio(c.pagesCrawled, c.pagesWithInternalLinks), 20,
       `${c.pagesWithInternalLinks}/${c.pagesCrawled} pages link internally`);
 
-    content = Math.min(100, Math.max(0, Math.round(con)));
+    content = Math.min(100, Math.max(0, Math.round((con / (80 + altMax)) * 100)));
   }
 
   // ── Performance (weights sum to 100) — only when GSC connected ──

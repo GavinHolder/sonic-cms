@@ -125,12 +125,31 @@ describe("computeSeoScore", () => {
     expect(r.total).toBeLessThanOrEqual(100);
   });
 
-  it("treats image-alt as full credit when there are no images", () => {
+  it("gives image-alt no credit and no weight when there are no images", () => {
     const r = computeSeoScore({
       ...perfectOnPage,
       crawl: { ...perfectCrawl, imagesTotal: 0, imagesWithAlt: 0 },
     });
     const altItem = r.breakdown.find((b) => b.key === "image_alt");
-    expect(altItem?.score).toBe(altItem?.max);
+    expect(altItem?.score).toBe(0);
+    expect(altItem?.max).toBe(0);
+    // Everything that does apply is perfect, so the content score is still 100.
+    expect(r.content).toBe(100);
+  });
+
+  it("does not lift a weak page's content score for having no images", () => {
+    const weak = { ...perfectCrawl, pagesWithExactlyOneH1: 0, pagesWithInternalLinks: 0 };
+    const withImages = computeSeoScore({ ...perfectOnPage, crawl: { ...weak, imagesTotal: 10, imagesWithAlt: 0 } });
+    const noImages = computeSeoScore({ ...perfectOnPage, crawl: { ...weak, imagesTotal: 0, imagesWithAlt: 0 } });
+    // 35 of the 80 points that apply, not 55 of 100 with 20 handed out for free.
+    expect(noImages.content).toBe(44);
+    expect(withImages.content).toBe(35);
+  });
+
+  it("scores image-alt out of 20 exactly as before when there are images", () => {
+    const r = computeSeoScore({ ...perfectOnPage, crawl: { ...perfectCrawl, imagesTotal: 20, imagesWithAlt: 10 } });
+    const altItem = r.breakdown.find((b) => b.key === "image_alt");
+    expect(altItem).toMatchObject({ score: 10, max: 20 });
+    expect(r.content).toBe(90);
   });
 });
