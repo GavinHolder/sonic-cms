@@ -1,11 +1,11 @@
 {
-  "version": "1.91.0",
+  "version": "1.92.0",
   "upstreamVersion": "1.72.0",
-  "date": "2026-12-07",
+  "date": "2026-12-08",
   "changelog": {
     "features": [
-      "Public status page: photos on a status message show as small thumbnails under the message",
-      "Public status page: pressing a thumbnail opens the photo in an in-page viewer with Previous, Next, a counter and Close (arrow keys, Escape, swipe and a click outside also work)"
+      "Package editor: a package can hold one Special feature (the banner on the card) plus up to 3 other features, matching what the pricing cards show",
+      "Package editor: a counter and help text show how many features are used; the add button stops at the limit"
     ],
     "bugfixes": [],
     "breaking": []

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-08] v1.92.0 — Package features limited to what the cards show
+
+### Added
+- Package editor (Networks & Packages): the first Special feature is the card banner; up to 3 other features are allowed. A counter and help text explain the limit, and the add button stops at it.
+- The package save routes reject a list with more than 3 card features. A package that is already over the limit can still be saved as long as the edit does not add more.
+
+---
+
 ## [2026-12-07] v1.91.0 — Photos on the public status page
 
 ### Added
