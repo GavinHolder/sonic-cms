@@ -2,8 +2,12 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import type { Metadata } from "next";
+import { fetchSeoConfig, buildMetadata } from "@/lib/metadata-generator";
 
-export const metadata: Metadata = { title: "Gallery" };
+export async function generateMetadata(): Promise<Metadata> {
+  const seoConfig = await fetchSeoConfig();
+  return buildMetadata({ title: "Gallery", slug: "gallery" }, seoConfig);
+}
 
 export default async function GalleryHubPage() {
   const first = await prisma.galleryCategory.findFirst({
