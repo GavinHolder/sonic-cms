@@ -5,6 +5,7 @@ import { ConfirmProvider } from "@/components/admin/ConfirmProvider";
 export const metadata: Metadata = {
   title: "CMS Admin Portal",
   description: "Content Management System",
+  robots: { index: false, follow: false },
 };
 
 export default function AdminLayout({
