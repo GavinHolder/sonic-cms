@@ -11,6 +11,9 @@ import type { SectionConfig } from "@/types/section";
 import VerificationModal from "@/components/VerificationModal";
 import { readRateLimitMessage } from "@/lib/form-rate-limit-message";
 import { useEmailCodeRequired } from "@/lib/hooks/useEmailCodeRequired";
+import ServerSectionMarkup from "@/components/sections/ServerSectionMarkup";
+import { isSafeForServerMarkup } from "@/lib/ssr-sections";
+import type { InitialFullPage } from "@/lib/server/ssr-page-data";
 
 const FlexibleSectionRenderer = dynamic(
   () => import("@/components/sections/FlexibleSectionRenderer"),
@@ -34,11 +37,25 @@ const FlexibleSectionRenderer = dynamic(
  * - Page disabled → Show 404
  * - Sections fail to load → Show empty page (graceful degradation)
  * - localStorage unavailable → Show 404
+ *
+ * `initialData` (optional) is the server-loaded page + sections of an enabled "full"
+ * page, passed only when SSR_SECTIONS is on. Without it nothing here changes: the
+ * page is fetched in the effect as before (also the path for form/PDF/designer pages
+ * and for app/policies/[slug]).
+ * - With it, the first render still shows the spinner, plus an inert <noscript> copy
+ *   of the sections for readers without JavaScript; the real tree mounts in the
+ *   browser after the effect, exactly as after a fetch.
  */
-export default function PageClient({ params }: { params: Promise<{ slug: string }> }) {
+export default function PageClient({
+  params,
+  initialData = null,
+}: {
+  params: Promise<{ slug: string }>;
+  initialData?: InitialFullPage | null;
+}) {
   const { slug } = use(params);
-  const [page, setPage] = useState<PageConfig | null>(null);
-  const [sections, setSections] = useState<SectionConfig[]>([]);
+  const [page, setPage] = useState<PageConfig | null>(initialData?.page ?? null);
+  const [sections, setSections] = useState<SectionConfig[]>(initialData?.sections ?? []);
   const [designerData, setDesignerData] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFoundFlag, setNotFoundFlag] = useState(false);
@@ -46,6 +63,15 @@ export default function PageClient({ params }: { params: Promise<{ slug: string 
   useEffect(() => {
     async function loadPage() {
       try {
+        // Server already supplied this page: skip the fetches and swap the spinner for
+        // the real tree, which mounts fresh in the browser exactly as after a fetch.
+        if (initialData) {
+          setPage(initialData.page);
+          setSections(initialData.sections);
+          setLoading(false);
+          return;
+        }
+
         // Fetch page from DB API
         const loadedPage: PageConfig | null = await getPage(slug);
 
@@ -86,11 +112,22 @@ export default function PageClient({ params }: { params: Promise<{ slug: string 
 
   if (loading) {
     return (
-      <div className="d-flex justify-content-center align-items-center" style={{ minHeight: "50vh" }}>
-        <div className="spinner-border text-primary" role="status">
-          <span className="visually-hidden">Loading...</span>
+      <>
+        <div className="d-flex justify-content-center align-items-center" style={{ minHeight: "50vh" }}>
+          <div className="spinner-border text-primary" role="status">
+            <span className="visually-hidden">Loading...</span>
+          </div>
         </div>
-      </div>
+        {/* Server-rendered copy of the sections for readers without JavaScript.
+            Inert in a browser; removed with the spinner. Only with initialData. */}
+        {initialData ? (
+          <ServerSectionMarkup>
+            {initialData.sections.filter(isSafeForServerMarkup).map((section) => (
+              <DynamicSection key={section.id} section={section} />
+            ))}
+          </ServerSectionMarkup>
+        ) : null}
+      </>
     );
   }
 
