@@ -23,7 +23,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { parseWallClock, type NetworkStatus, type RecentIncident } from "@/lib/network-status";
-import { MAX_PUBLIC_RESOLVED_DAYS, publicHistoryDays, serviceKey } from "@/lib/status-notices";
+import { MAX_PUBLIC_RESOLVED_DAYS, publicHistoryDays, serviceKey, type PublicHistoryWindow } from "@/lib/status-notices";
 
 export interface FeedIncidentRow {
   service: string;
@@ -79,6 +79,14 @@ export function feedIncidentsWithin(incidents: RecentIncident[], now: string, da
     const end = parseWallClock(incident.endedAt);
     return !end || Date.UTC(end.year, end.month - 1, end.day, end.hour, end.minute, end.second) >= cutoff;
   });
+}
+
+/**
+ * The feed's ended incidents for the admin's history window (publicHistoryWindow):
+ * none at all while history is off, otherwise feedIncidentsWithin for the saved days.
+ */
+export function publicFeedIncidents(incidents: RecentIncident[], now: string, window: PublicHistoryWindow): RecentIncident[] {
+  return window.enabled ? feedIncidentsWithin(incidents, now, window.days) : [];
 }
 
 const MAX_REMEMBERED = 500;

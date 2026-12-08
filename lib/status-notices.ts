@@ -101,6 +101,26 @@ export function publicHistoryDays(value: unknown): number {
   return Math.min(MAX_PUBLIC_RESOLVED_DAYS, Math.max(MIN_PUBLIC_RESOLVED_DAYS, Math.trunc(number)));
 }
 
+/** What visitors may see of the past: nothing (`enabled` false, `days` 0), or the last `days` days (1 to 30). */
+export interface PublicHistoryWindow { enabled: boolean; days: number }
+
+/**
+ * THE one decision about past incidents on the public status page, from the
+ * saved navbar settings. Every public answer goes through it.
+ * - `statusPublicHistoryEnabled` must be a real `true`; anything else (missing on
+ *   an existing install, text, a number) is off, so the page is active-only by default.
+ * - Off → `{ enabled: false, days: 0 }`: nothing that has ended is sent, with no
+ *   grace period. The saved number of days is kept for when it is switched on again.
+ * - On → the saved days, clamped by publicHistoryDays (1 to 30, default 30).
+ * Only ever limits what visitors are sent; staff history is not affected.
+ */
+export function publicHistoryWindow(
+  config: { statusPublicHistoryEnabled?: unknown; statusPublicHistoryDays?: unknown } | null | undefined,
+): PublicHistoryWindow {
+  if (config?.statusPublicHistoryEnabled !== true) return { enabled: false, days: 0 };
+  return { enabled: true, days: publicHistoryDays(config.statusPublicHistoryDays) };
+}
+
 /** "1 day" / "30 days". */
 export function daysLabel(days: number): string {
   return `${days} ${days === 1 ? "day" : "days"}`;
@@ -794,6 +814,33 @@ export function toPublicNotices(notices: Notice[], now: string, days: number = P
     .slice(0, MAX_PUBLIC_RESOLVED);
   const keep = new Set(ended.map((item) => item.notice));
   return notices.filter((n) => keep.has(n) || noticeEndedAt(n, now) === null).map(toPublic);
+}
+
+/**
+ * The staff notices visitors are sent, for the admin's history window.
+ * - History on: toPublicNotices for the saved days, exactly as before the switch existed.
+ * - History off: only notices that are still current at `now` (open outages and
+ *   information, maintenance that is scheduled, in progress or overdue). A notice
+ *   is left out from the moment it ends (noticeEndedAt), so nothing of it, its
+ *   closing message or its photos included, is in the answer.
+ * The stored order is kept; the list given is never changed.
+ */
+export function publicNoticesWithin(notices: Notice[], now: string, window: PublicHistoryWindow): PublicNotice[] {
+  if (window.enabled) return toPublicNotices(notices, now, window.days);
+  return notices.filter((notice) => noticeEndedAt(notice, now) === null).map(toPublic);
+}
+
+/**
+ * Whether a photo is on a message of a notice that is still current at `now`
+ * (never a closing message). With history off this is the rule for serving a
+ * photo to visitors: a photo of an ended notice, or one no notice lists, is not.
+ */
+export function mediaOnCurrentNotice(notices: readonly Notice[], mediaId: string, now: string | number): boolean {
+  return notices.some(
+    (notice) =>
+      noticeEndedAt(notice, now) === null &&
+      notice.entries.some((entry) => !entry.closing && (entry.media ?? []).some((media) => media.id === mediaId)),
+  );
 }
 
 /** Re-check notices received over HTTP (same allow-list as the stored reader). */

@@ -33,7 +33,7 @@ const FEED = {
 const SENT = FEED.recent_incidents.map((i) => ({ group: i.group, startedAt: i.started_at, endedAt: i.ended_at }))
 
 const withDays = (days?: unknown) => ({
-  statusEnabled: true,
+  statusEnabled: true, statusPublicHistoryEnabled: true,
   // An address by number, so no name is looked up.
   statusFeedUrl: 'https://93.184.216.34/status.json',
   ...(days === undefined ? {} : { statusPublicHistoryDays: days }),

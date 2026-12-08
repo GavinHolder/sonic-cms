@@ -217,3 +217,43 @@ describe('PATCH /api/navbar — how long visitors see resolved notices', () => {
     expect(defaultNavbarConfig.statusPublicHistoryDays).toBe(30)
   })
 })
+
+describe('PATCH /api/navbar — whether visitors see past incidents at all', () => {
+  it('is off by default and saves a real true or false', async () => {
+    expect(defaultNavbarConfig.statusPublicHistoryEnabled).toBe(false)
+    expect((await PATCH(patch({ statusPublicHistoryEnabled: true }, UserRole.EDITOR))).status).toBe(200)
+    expect(written().statusPublicHistoryEnabled).toBe(true)
+  })
+
+  it('switching it off keeps the saved number of days for when it is switched on again', async () => {
+    readMock.mockResolvedValue({ ...stored(), statusPublicHistoryEnabled: true, statusPublicHistoryDays: 10 })
+    expect((await PATCH(patch({ statusPublicHistoryEnabled: false }, UserRole.EDITOR))).status).toBe(200)
+    expect([written().statusPublicHistoryEnabled, written().statusPublicHistoryDays]).toEqual([false, 10])
+  })
+
+  it.each(['true', 'on', 1, 0, null, {}, []])('refuses %j: nothing is saved', async (sent) => {
+    const res = await PATCH(patch({ statusPublicHistoryEnabled: sent }, UserRole.SUPER_ADMIN))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.field).toBe('statusPublicHistoryEnabled')
+    expect(writeMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves the saved value alone when the field is not sent', async () => {
+    readMock.mockResolvedValue({ ...stored(), statusPublicHistoryEnabled: true })
+    await PATCH(patch({ statusStyle: 'pill' }, UserRole.SUPER_ADMIN))
+    expect(written().statusPublicHistoryEnabled).toBe(true)
+  })
+
+  it('a wrong value already in the file does not block a save, and is put right (off)', async () => {
+    readMock.mockResolvedValue({ ...stored(), statusPublicHistoryEnabled: 'yes' })
+    const res = await PATCH(patch({ statusPublicHistoryEnabled: 'yes', statusStyle: 'pill' }, UserRole.SUPER_ADMIN))
+    expect(res.status).toBe(200)
+    expect([written().statusPublicHistoryEnabled, written().statusStyle]).toEqual([false, 'pill'])
+  })
+
+  it('needs a signed-in editor', async () => {
+    expect((await PATCH(patch({ statusPublicHistoryEnabled: true }))).status).toBe(401)
+    expect((await PATCH(patch({ statusPublicHistoryEnabled: true }, UserRole.VIEWER))).status).toBe(403)
+    expect(writeMock).not.toHaveBeenCalled()
+  })
+})

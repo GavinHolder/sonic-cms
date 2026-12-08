@@ -23,7 +23,7 @@ vi.mock('fs/promises', async (original) => {
   const statfs = async (...args: Parameters<typeof real.statfs>) => (disk.free === null ? real.statfs(...args) : { bavail: disk.free, bsize: 1 })
   return { ...real, statfs, default: { ...real, statfs } }
 })
-const config = vi.hoisted(() => ({ value: { statusEnabled: true, statusFeedUrl: '', statusExtraServices: [], statusTimezone: 'UTC' } as Record<string, unknown> }))
+const config = vi.hoisted(() => ({ value: { statusEnabled: true, statusPublicHistoryEnabled: true, statusFeedUrl: '', statusExtraServices: [], statusTimezone: 'UTC' } as Record<string, unknown> }))
 vi.mock('@/lib/navbar-config-server', () => ({ readNavbarConfig: vi.fn(async () => config.value), writeNavbarConfig: vi.fn() }))
 vi.mock('@/lib/network-status-fetch', async (original) => ({
   ...(await original<typeof import('@/lib/network-status-fetch')>()),
@@ -38,7 +38,7 @@ import { GET as publicMediaGET } from '@/app/api/public/notice-media/[id]/[varia
 import { GET as adminMediaGET } from '@/app/api/status-notices/media/[id]/[variant]/route'
 import { GET as statusGET } from '@/app/api/public/network-status/route'
 import { POST as createPOST } from '@/app/api/status-notices/route'
-import { DELETE as noticeDELETE } from '@/app/api/status-notices/[id]/route'
+import { DELETE as noticeDELETE, PATCH as noticePATCH } from '@/app/api/status-notices/[id]/route'
 import { PATCH as entryPATCH } from '@/app/api/status-notices/[id]/entries/[entryId]/route'
 import { handleNoticeUpload, readUploadName, NOTICE_UPLOAD_SLOTS, UPLOAD_MESSAGES, type UploadDeps } from '@/lib/status-notices-media-upload'
 import { servePublicNoticeMedia } from '@/lib/status-notices-media-serve'
@@ -577,6 +577,40 @@ describe('serving a photo', () => {
     expect((await adminMediaGET(bare, { params: Promise.resolve({ id: media!.id, variant: 'thumb' }) })).status).toBe(404)
     expect((await adminGet('nope')).status).toBe(404)
     expect((await adminGet(media!.id, 'original')).status).toBe(404)
+  })
+
+  it('public history off: a photo is served while its notice is current and is the same 404 from the moment the notice is resolved', async () => {
+    const saved = config.value
+    try {
+      const { media } = await upload(await fx.plainJpeg())
+      const id = media!.id
+      const notice = await post([id])
+      const unknown = await publicGet('00000000-0000-4000-8000-0000000000aa')
+      const off = { ...saved, statusPublicHistoryEnabled: false }
+      // Nothing saved at all (an existing install), a saved "off", and a value that is not a real true: all off.
+      const offValues = [off, Object.fromEntries(Object.entries(saved).filter(([key]) => key !== 'statusPublicHistoryEnabled')), { ...saved, statusPublicHistoryEnabled: 'true' }]
+      for (const value of offValues) {
+        config.value = value
+        expect((await publicGet(id)).status).toBe(200) // still an open outage
+      }
+      const closed = await noticePATCH(json('PATCH', { status: 'resolved', message: 'Fixed.' }), { params: Promise.resolve({ id: notice.id }) })
+      expect(closed.status).toBe(200)
+      for (const value of offValues) {
+        config.value = value
+        for (const variant of ['thumb', 'full']) {
+          const response = await publicGet(id, variant, { 'if-none-match': `"${id}-${variant}"` })
+          expect([response.status, Object.fromEntries(response.headers)]).toEqual([unknown.status, Object.fromEntries(unknown.headers)])
+        }
+      }
+      resetLiveMedia() // the same after a restart
+      expect((await publicGet(id)).status).toBe(404)
+      // Staff still see it, and switching history on shows it to visitors again, as before the switch existed.
+      expect((await adminGet(id)).status).toBe(200)
+      config.value = saved
+      expect((await publicGet(id)).status).toBe(200)
+    } finally {
+      config.value = saved
+    }
   })
 
   it('test_public_404_ip_limit: many misses from one address are cut off; real photos are still served to it', async () => {

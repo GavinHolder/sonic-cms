@@ -9,7 +9,7 @@ vi.mock('@/lib/prisma', async () => {
   const { fakeDb } = await import('../../helpers/fake-status-db')
   return { prisma: fakeDb.client, default: fakeDb.client }
 })
-const config = vi.hoisted(() => ({ value: { statusEnabled: true } as Record<string, unknown> }))
+const config = vi.hoisted(() => ({ value: { statusEnabled: true, statusPublicHistoryEnabled: true } as Record<string, unknown> }))
 vi.mock('@/lib/navbar-config-server', () => ({
   readNavbarConfig: vi.fn(async () => config.value),
   writeNavbarConfig: vi.fn(),
@@ -63,7 +63,7 @@ function req(url: string, role?: UserRole): NextRequest {
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
-  config.value = { statusEnabled: true }
+  config.value = { statusEnabled: true, statusPublicHistoryEnabled: true }
   fakeDb.reset()
   resetNoticeMemory()
 })
@@ -217,7 +217,7 @@ describe('the routes read the settings from the navbar config', () => {
   })
 
   it('roll-up and timezone saved: grouped, on the site\'s days', async () => {
-    config.value = { statusEnabled: true, statusBlipRollup: true, statusBlipMinutes: 2, statusTimezone: 'Africa/Johannesburg' }
+    config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusBlipRollup: true, statusBlipMinutes: 2, statusTimezone: 'Africa/Johannesburg' }
     const page = await body()
     expect(shape(page)).toEqual([['2026-12-04', ['late', 'blips:Fibre:2']]])
     expect(page).toMatchObject({ total: 2, today: '2026-12-04' })
@@ -228,7 +228,7 @@ describe('the routes read the settings from the navbar config', () => {
     [{ statusBlipRollup: true, statusBlipMinutes: 3 }],
     [{ statusBlipRollup: 1, statusBlipMinutes: 15, statusTimezone: 'Mars/Phobos' }],
   ])('wrong saved values %j fall back safely', async (saved) => {
-    config.value = { statusEnabled: true, ...saved }
+    config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, ...saved }
     const page = await body()
     expect('today' in page).toBe(false)
     expect(page.days.map((day) => day.day)).toEqual(['2026-12-04', '2026-12-03'])
@@ -240,9 +240,9 @@ describe('the routes read the settings from the navbar config', () => {
     vi.setSystemTime(new Date('2026-12-04T23:30:00.000Z'))
     const today = async () => (await (await historyGET(req('/api/status-notices/history', UserRole.EDITOR))).json()).today
     expect(await today()).toBe('2026-12-04')
-    config.value = { statusEnabled: true, statusTimezone: 'Africa/Johannesburg' }
+    config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusTimezone: 'Africa/Johannesburg' }
     expect(await today()).toBe('2026-12-05')
-    config.value = { statusEnabled: true, statusTimezone: 'Mars/Phobos' }
+    config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusTimezone: 'Mars/Phobos' }
     expect(await today()).toBe('2026-12-04')
   })
 })

@@ -12,8 +12,8 @@ import { readCappedText } from "@/lib/capped-body";
 import { isBlockedIp } from "@/lib/safe-webhook";
 import { readNavbarConfig } from "@/lib/navbar-config-server";
 import { readStatusNotices } from "@/lib/status-notices-server";
-import { feedIncidentsWithin, persistFeedIncidents } from "@/lib/status-feed-incidents";
-import { publicHistoryDays, toPublicNotices } from "@/lib/status-notices";
+import { persistFeedIncidents, publicFeedIncidents } from "@/lib/status-feed-incidents";
+import { publicHistoryWindow, publicNoticesWithin } from "@/lib/status-notices";
 import { buildBanner, readSiteNoticeSettings } from "@/lib/site-notices";
 import {
   isPrivateAddress,
@@ -149,9 +149,11 @@ export async function getNetworkStatus(options: { detail?: boolean } = {}): Prom
   rememberFeedNames(config.statusFeedUrl, feed);
   const now = new Date().toISOString();
   const noticeSettings = readSiteNoticeSettings(config);
-  const historyDays = publicHistoryDays(config.statusPublicHistoryDays);
+  // Past incidents: off (nothing that has ended is sent) or the last N days. The one decision.
+  const history = publicHistoryWindow(config);
   const full: NetworkStatus = {
-    ...mergeNoticesIntoStatus(feed, toPublicNotices(notices, now, historyDays), now, config.statusExtraServices ?? []),
+    ...mergeNoticesIntoStatus(feed, publicNoticesWithin(notices, now, history), now, config.statusExtraServices ?? []),
+    historyEnabled: history.enabled,
     // Site-wide website notices: filtered here by the admin's switches, so a kind
     // that is switched off is never sent. Part of the slim answer too, so the
     // notice shares the navbar button's poll.
@@ -163,8 +165,8 @@ export async function getNetworkStatus(options: { detail?: boolean } = {}): Prom
   if (!options.detail) {
     return { enabled: true, status: { ...full, notices: [], activeIncidents: [], recentIncidents: [] } };
   }
-  // The feed's ended incidents follow the same "last N days" setting as the notices.
-  return { enabled: true, status: { ...full, recentIncidents: feedIncidentsWithin(full.recentIncidents, now, historyDays) } };
+  // The feed's ended incidents follow the same history setting as the notices (none while it is off).
+  return { enabled: true, status: { ...full, recentIncidents: publicFeedIncidents(full.recentIncidents, now, history) } };
 }
 
 // The feed's service names from the last time it could be read, kept so staff can

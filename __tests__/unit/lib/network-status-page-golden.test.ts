@@ -42,6 +42,7 @@ const NOTICES_WITHOUT_PHOTOS: PublicNotice[] = [
 
 const statusWith = (notices: PublicNotice[]): NetworkStatus => ({
   ...unknownStatus(NOW),
+  historyEnabled: true,
   state: "degraded",
   groups: [{ name: "Fibre", state: "degraded", since: null }, { name: "Core", state: "major", since: null }],
   activeIncidents: [{ group: "Core", startedAt: "2026-12-03 12:00:00" }],

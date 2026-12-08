@@ -95,6 +95,13 @@ export interface NavbarConfig {
    */
   statusPublicHistoryDays?: number;
   /**
+   * Whether visitors see past (resolved, completed) incidents on the public
+   * status page at all. Default false: the page shows only what is active, and
+   * an incident is gone the moment it ends. True = they stay for
+   * `statusPublicHistoryDays`. Read through publicHistoryWindow (lib/status-notices.ts).
+   */
+  statusPublicHistoryEnabled?: boolean;
+  /**
    * Roll short automatic incidents into one row per service and day on the
    * public Resolved list (default false: every incident is its own row).
    * Staff updates are never rolled up. Rules in lib/status-history.ts.
@@ -144,6 +151,7 @@ export const defaultNavbarConfig: NavbarConfig = {
   statusFeedUrl: "",
   statusExtraServices: [],
   statusPublicHistoryDays: 30,
+  statusPublicHistoryEnabled: false,
   statusBlipRollup: false,
   statusBlipMinutes: 5,
   statusTimezone: "UTC",

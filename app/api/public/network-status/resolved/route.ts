@@ -18,6 +18,9 @@
  *   optional service name. Anything else is a 400.
  * - Cached for 30 seconds like the status answer. An unreadable history, or the
  *   feature being off, gives an empty page that is not cached.
+ * - Public history switched off (the admin setting `statusPublicHistoryEnabled`,
+ *   off by default; publicHistoryWindow decides): the same empty, uncached page,
+ *   and the history is not read at all. Visitors are then sent nothing that has ended.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -28,7 +31,7 @@ import { historySettings } from "@/lib/status-history";
 import { emptyResolvedPage } from "@/lib/status-history-public";
 import { publicResolvedQuerySchema, readHistoryQuery } from "@/lib/status-history-schemas";
 import { readResolvedPage } from "@/lib/status-history-server";
-import { publicHistoryDays } from "@/lib/status-notices";
+import { publicHistoryWindow } from "@/lib/status-notices";
 
 export const dynamic = "force-dynamic";
 
@@ -39,11 +42,11 @@ export async function GET(request: NextRequest) {
   if (!query.ok) return errorResponse("VALIDATION_ERROR", query.message, 400, query.field);
   try {
     const config = await readNavbarConfig();
-    const days = publicHistoryDays(config.statusPublicHistoryDays);
-    if (config.statusEnabled !== true) {
-      return NextResponse.json(emptyResolvedPage(new Date().toISOString(), false, days), { headers: NO_STORE });
+    const history = publicHistoryWindow(config);
+    if (config.statusEnabled !== true || !history.enabled) {
+      return NextResponse.json(emptyResolvedPage(new Date().toISOString(), false, history.days), { headers: NO_STORE });
     }
-    const page = await readResolvedPage({ ...query.data, days, ...historySettings(config) });
+    const page = await readResolvedPage({ ...query.data, days: history.days, ...historySettings(config) });
     return NextResponse.json(page, {
       headers: page.unavailable ? NO_STORE : { "Cache-Control": `public, max-age=${STATUS_CACHE_SECONDS}` },
     });

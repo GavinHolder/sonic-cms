@@ -8,7 +8,7 @@ vi.mock('@/lib/prisma', async () => {
   const { fakeDb } = await import('../../helpers/fake-status-db')
   return { prisma: fakeDb.client, default: fakeDb.client }
 })
-const config = vi.hoisted(() => ({ value: { statusEnabled: true } as Record<string, unknown> }))
+const config = vi.hoisted(() => ({ value: { statusEnabled: true, statusPublicHistoryEnabled: true } as Record<string, unknown> }))
 vi.mock('@/lib/navbar-config-server', () => ({
   readNavbarConfig: vi.fn(async () => config.value),
   writeNavbarConfig: vi.fn(),
@@ -51,7 +51,7 @@ const ctx = (id: string) => ({ params: Promise.resolve({ id }) })
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  config.value = { statusEnabled: true }
+  config.value = { statusEnabled: true, statusPublicHistoryEnabled: true }
   fakeDb.reset()
   resetNoticeMemory()
 })
@@ -83,21 +83,21 @@ describe('GET /api/public/network-status/resolved', () => {
       const body = await (await resolvedGET(req(URL_))).json()
       return [body.windowDays, body.days.flatMap((d: { rows: Array<{ notice: { id: string } }> }) => d.rows.map((r) => r.notice.id))]
     }
-    config.value = { statusEnabled: true, statusPublicHistoryDays: 7 }
+    config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusPublicHistoryDays: 7 }
     expect(await ids()).toEqual([7, ['d2']])
-    config.value = { statusEnabled: true, statusPublicHistoryDays: 14 }
+    config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusPublicHistoryDays: 14 }
     expect(await ids()).toEqual([14, ['d2', 'd10']])
     // A settings file edited by hand cannot open the whole record to visitors, or break the page.
     for (const tooMany of [31, 365, 999999]) {
-      config.value = { statusEnabled: true, statusPublicHistoryDays: tooMany }
+      config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusPublicHistoryDays: tooMany }
       expect(await ids()).toEqual([30, ['d2', 'd10']])
     }
     for (const bad of [0, -3]) {
-      config.value = { statusEnabled: true, statusPublicHistoryDays: bad }
+      config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusPublicHistoryDays: bad }
       expect((await ids())[0]).toBe(1)
     }
     for (const bad of ['lots', null, NaN]) {
-      config.value = { statusEnabled: true, statusPublicHistoryDays: bad }
+      config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusPublicHistoryDays: bad }
       expect(await ids()).toEqual([30, ['d2', 'd10']])
     }
   })

@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { NavbarConfig } from "@/lib/navbar-config";
 import { fetchWithRefresh } from "@/lib/fetch-with-refresh";
 import { NETWORK_STATUS_PAGE_PATH, normaliseExtraServices, validateStatusFeedUrl, type StatusButtonStyle } from "@/lib/network-status";
-import { MAX_PUBLIC_RESOLVED_DAYS, MIN_PUBLIC_RESOLVED_DAYS, publicHistoryDays } from "@/lib/status-notices";
+import { MAX_PUBLIC_RESOLVED_DAYS, MIN_PUBLIC_RESOLVED_DAYS, daysLabel, publicHistoryDays, publicHistoryWindow } from "@/lib/status-notices";
 import { BLIP_MINUTES, HISTORY_DAY_ZONE, historySettings, isBlipMinutes } from "@/lib/status-history";
 import { useHydrated } from "@/components/network-status/LocalTime";
 
@@ -66,6 +66,9 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
     /^[0-9]{1,3}$/.test(historyDaysText.trim()) &&
     Number(historyDaysText) >= MIN_PUBLIC_RESOLVED_DAYS &&
     Number(historyDaysText) <= MAX_PUBLIC_RESOLVED_DAYS;
+
+  // Whether visitors see past incidents at all, read exactly as the server reads it (anything but a saved "on" is off).
+  const historyOn = publicHistoryWindow(config).enabled;
 
   // Roll-up and site timezone, read exactly as the server reads them (a missing or wrong saved value shows as off / UTC).
   const { rule: blipRule, timezone } = historySettings(config);
@@ -184,6 +187,30 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
           </div>
 
           <div className="mb-3">
+            <div className="form-check form-switch">
+              <input
+                className="form-check-input"
+                type="checkbox"
+                role="switch"
+                id="statusPublicHistoryEnabled"
+                checked={historyOn}
+                aria-describedby="statusPublicHistoryEnabledHelp"
+                onChange={(e) => setField("statusPublicHistoryEnabled", e.target.checked)}
+              />
+              <label className="form-check-label fw-semibold" htmlFor="statusPublicHistoryEnabled">
+                Show past incidents on the public status page
+              </label>
+            </div>
+            <div id="statusPublicHistoryEnabledHelp" className="form-text">
+              <strong>{historyOn ? "On." : "Off."}</strong>{" "}
+              {historyOn
+                ? `Resolved outages and completed maintenance stay visible to clients for ${daysLabel(savedHistoryDays)} (set below), on a Resolved tab.`
+                : "Clients see only active outages and maintenance (planned or under way). An outage or maintenance disappears from the public page as soon as it is resolved, and there is no Resolved tab."}
+              {" "}Staff always see everything in Update history.
+            </div>
+          </div>
+
+          <div className="mb-3">
             <label className="form-label small fw-semibold" htmlFor="statusPublicHistoryDays">
               Show resolved notices to visitors for
             </label>
@@ -197,6 +224,7 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
                 className={`form-control ${historyDaysValid ? "" : "is-invalid"}`}
                 id="statusPublicHistoryDays"
                 value={historyDaysText}
+                disabled={!historyOn}
                 aria-invalid={!historyDaysValid}
                 aria-describedby={`statusPublicHistoryDaysHelp${historyDaysValid ? "" : " statusPublicHistoryDaysError"}`}
                 onChange={(e) => {
@@ -218,6 +246,12 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
             )}
             <div id="statusPublicHistoryDaysHelp" className="form-text">
               From {MIN_PUBLIC_RESOLVED_DAYS} to {MAX_PUBLIC_RESOLVED_DAYS} days. Older notices are hidden from the public status page only. They always stay in Update history.
+              {!historyOn && (
+                <span className="d-block mt-1">
+                  <i className="bi bi-lock me-1" aria-hidden="true" />
+                  Not used while past incidents are switched off above. The number is kept for when you switch them on.
+                </span>
+              )}
             </div>
           </div>
 

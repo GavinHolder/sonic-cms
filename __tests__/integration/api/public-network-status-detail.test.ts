@@ -4,7 +4,7 @@ import type { Notice } from '@/lib/status-notices'
 import { buildStatusView, parseNetworkStatus } from '@/lib/network-status'
 
 // No feed address is set, so nothing is fetched: the states come from the notices alone.
-const config = vi.hoisted(() => ({ value: { statusEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'] } as Record<string, unknown> }))
+const config = vi.hoisted(() => ({ value: { statusEnabled: true, statusPublicHistoryEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'] } as Record<string, unknown> }))
 vi.mock('@/lib/navbar-config-server', () => ({
   readNavbarConfig: vi.fn(async () => config.value),
   writeNavbarConfig: vi.fn(),
@@ -37,7 +37,7 @@ function notice(id: string, overrides: Partial<Notice> = {}): Notice {
 }
 
 beforeEach(() => {
-  config.value = { statusEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'] }
+  config.value = { statusEnabled: true, statusPublicHistoryEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'] }
   store.notices = [notice('open'), notice('done', { status: 'resolved', resolvedAt: recent(1) })]
   db.calls = 0
 })
@@ -90,7 +90,7 @@ describe('GET /api/public/network-status — slim by default, full with ?detail=
 
   it('the slim answer has exactly the fields it always had', async () => {
     const body = await (await GET(new NextRequest(URL_))).json()
-    expect(Object.keys(body).sort()).toEqual(['activeIncidents', 'banner', 'bannerStyle', 'checkedAt', 'generatedAt', 'groups', 'notices', 'recentIncidents', 'state'])
+    expect(Object.keys(body).sort()).toEqual(['activeIncidents', 'banner', 'bannerStyle', 'checkedAt', 'generatedAt', 'groups', 'historyEnabled', 'notices', 'recentIncidents', 'state'])
     expect(JSON.stringify(body)).not.toContain('thread')
   })
 
@@ -151,7 +151,7 @@ describe('GET /api/public/network-status — slim by default, full with ?detail=
 
     const detail = await (await GET(new NextRequest(`${URL_}?detail=1`))).json()
     expect('coverageEnabled' in detail).toBe(false)
-    expect(Object.keys(detail).sort()).toEqual(['activeIncidents', 'banner', 'bannerStyle', 'checkedAt', 'generatedAt', 'groups', 'notices', 'recentIncidents', 'state'])
+    expect(Object.keys(detail).sort()).toEqual(['activeIncidents', 'banner', 'bannerStyle', 'checkedAt', 'generatedAt', 'groups', 'historyEnabled', 'notices', 'recentIncidents', 'state'])
     expect(detail.notices[0].places).toEqual(places)
     expect(detail.notices[0].area).toBe('Riverside')
     // A notice stored before places existed (no `places` key at all) is sent with two empty lists.

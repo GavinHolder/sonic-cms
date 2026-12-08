@@ -107,6 +107,12 @@ export interface NetworkStatus {
   groups: StatusGroup[];
   activeIncidents: ActiveIncident[];
   recentIncidents: RecentIncident[];
+  /**
+   * Whether visitors are shown past incidents (the admin switch, see
+   * publicHistoryWindow in lib/status-notices.ts). False = active only: the
+   * answer then holds nothing that has ended and the page has no Resolved tab.
+   */
+  historyEnabled: boolean;
   /** ISO time our server last asked upstream. */
   checkedAt: string;
   /** Staff-written notices visitors may see (open, or resolved recently). Never from the feed. */
@@ -133,7 +139,7 @@ export function normaliseState(value: unknown): NetworkState {
 }
 
 export function unknownStatus(checkedAt: string): NetworkStatus {
-  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], checkedAt, notices: [], generatedAt: checkedAt, banner: [], bannerStyle: "bar" };
+  return { state: "unknown", groups: [], activeIncidents: [], recentIncidents: [], historyEnabled: false, checkedAt, notices: [], generatedAt: checkedAt, banner: [], bannerStyle: "bar" };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -198,7 +204,7 @@ export function sanitiseStatusFeed(raw: unknown, checkedAt: string): NetworkStat
     if (recentIncidents.length === MAX_INCIDENTS) break;
   }
 
-  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, checkedAt, notices: [], generatedAt: checkedAt, banner: [], bannerStyle: "bar" };
+  return { state: normaliseState(raw.state), groups, activeIncidents, recentIncidents, historyEnabled: false, checkedAt, notices: [], generatedAt: checkedAt, banner: [], bannerStyle: "bar" };
 }
 
 /**
@@ -222,7 +228,7 @@ export function parseNetworkStatus(raw: unknown): NetworkStatus {
   // has to be one of the five known states) and the notices go through their own allow-list.
   const generatedAt =
     typeof raw.generatedAt === "string" && !Number.isNaN(Date.parse(raw.generatedAt)) ? raw.generatedAt.slice(0, 40) : checkedAt;
-  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner), bannerStyle: isSiteNoticeStyle(raw.bannerStyle) ? raw.bannerStyle : "bar" };
+  return { ...sanitiseStatusFeed(upstreamShaped, checkedAt), historyEnabled: raw.historyEnabled === true, notices: sanitisePublicNotices(raw.notices), generatedAt, banner: sanitiseBanner(raw.banner), bannerStyle: isSiteNoticeStyle(raw.bannerStyle) ? raw.bannerStyle : "bar" };
 }
 
 // ── Time helpers (upstream times are shown as sent, never shifted) ──────────
@@ -537,6 +543,16 @@ export const STATUS_TAB_LABELS: Record<StatusTab, string> = {
   maintenance: "Maintenance",
   resolved: "Resolved",
 };
+
+/** The tabs visitors get: no Resolved tab while public history is switched off. */
+export function visibleStatusTabs(historyEnabled: boolean): readonly StatusTab[] {
+  return historyEnabled ? STATUS_TABS : STATUS_TABS.filter((tab) => tab !== "resolved");
+}
+
+/** The tab to show: the picked one, or the first tab when the picked one is not there (Resolved with history off). */
+export function shownStatusTab(picked: StatusTab, historyEnabled: boolean): StatusTab {
+  return visibleStatusTabs(historyEnabled).includes(picked) ? picked : STATUS_TABS[0];
+}
 
 export const STATUS_TAB_EMPTY: Record<StatusTab, string> = {
   outages: "No current outages",

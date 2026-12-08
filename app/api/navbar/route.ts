@@ -92,9 +92,13 @@ export async function PATCH(request: NextRequest) {
     // The editor posts the whole config back, so a value that is simply the stored
     // one again is not a change: a wrong value already in the file (read as off /
     // UTC everywhere) must not block every other save.
-    const sent = (key: "statusBlipRollup" | "statusBlipMinutes" | "statusTimezone") => body[key] !== undefined && body[key] !== current[key];
+    const sent = (key: "statusBlipRollup" | "statusBlipMinutes" | "statusTimezone" | "statusPublicHistoryEnabled") => body[key] !== undefined && body[key] !== current[key];
     if (sent("statusBlipRollup") && typeof body.statusBlipRollup !== "boolean") {
       return errorResponse("VALIDATION_ERROR", "Grouping short interruptions must be on or off.", 400, "statusBlipRollup");
+    }
+    // Public history switch (same rule): only a real true/false is ever accepted or saved.
+    if (sent("statusPublicHistoryEnabled") && typeof body.statusPublicHistoryEnabled !== "boolean") {
+      return errorResponse("VALIDATION_ERROR", "Showing past incidents must be on or off.", 400, "statusPublicHistoryEnabled");
     }
     if (sent("statusBlipMinutes") && !isBlipMinutes(body.statusBlipMinutes)) {
       return errorResponse("VALIDATION_ERROR", "Choose 2, 5, 10 or 15 minutes.", 400, "statusBlipMinutes");
@@ -104,11 +108,12 @@ export async function PATCH(request: NextRequest) {
     }
     // A wrong value in the file that comes back unchanged is put right on this save:
     // the default is written in its place (off / 5 minutes / UTC, which is how it was read anyway).
-    const resent = (key: "statusBlipRollup" | "statusBlipMinutes" | "statusTimezone") => body[key] !== undefined && body[key] === current[key];
+    const resent = (key: "statusBlipRollup" | "statusBlipMinutes" | "statusTimezone" | "statusPublicHistoryEnabled") => body[key] !== undefined && body[key] === current[key];
     const repaired: Partial<NavbarConfig> = {
       ...(resent("statusBlipRollup") && typeof current.statusBlipRollup !== "boolean" && { statusBlipRollup: false }),
       ...(resent("statusBlipMinutes") && !isBlipMinutes(current.statusBlipMinutes) && { statusBlipMinutes: DEFAULT_BLIP_MINUTES }),
       ...(resent("statusTimezone") && !isSupportedTimezone(current.statusTimezone) && { statusTimezone: HISTORY_DAY_ZONE }),
+      ...(resent("statusPublicHistoryEnabled") && typeof current.statusPublicHistoryEnabled !== "boolean" && { statusPublicHistoryEnabled: false }),
     };
 
     const updated: NavbarConfig = {
@@ -149,6 +154,7 @@ export async function PATCH(request: NextRequest) {
       ...(body.statusPublicHistoryDays !== undefined && {
         statusPublicHistoryDays: publicHistoryDays(body.statusPublicHistoryDays),
       }),
+      ...(typeof body.statusPublicHistoryEnabled === "boolean" && { statusPublicHistoryEnabled: body.statusPublicHistoryEnabled }),
       ...(typeof body.statusBlipRollup === "boolean" && { statusBlipRollup: body.statusBlipRollup }),
       ...(isBlipMinutes(body.statusBlipMinutes) && { statusBlipMinutes: body.statusBlipMinutes }),
       ...(isSupportedTimezone(body.statusTimezone) && { statusTimezone: body.statusTimezone }),

@@ -18,6 +18,11 @@
  *    optimizer, which only fetches local addresses without a query, from ever
  *    holding a copy of a photo.
  *
+ * 6. While public history is switched off (publicHistoryWindow, the admin
+ *    setting), visitors get a photo only when it is on a notice that is still
+ *    current (mediaOnCurrentNotice): the photos of an ended notice are the same
+ *    "no" from the moment it ends. With history on, nothing here changes.
+ *
  * ASSUMPTIONS:
  * 1. A photo's content never changes once stored, so its ETag is its id and variant.
  * 2. One server process (the 404 limit is in memory).
@@ -42,6 +47,9 @@ import { isNoticeMediaId, isNoticeMediaVariant, type NoticeMediaVariant } from "
 import { NOTICE_MEDIA_QUERY } from "@/lib/status-notices-media-urls";
 import { isKnownLiveMedia, isLiveNoticeMedia } from "@/lib/status-notices-media-live";
 import { mediaFilePath } from "@/lib/status-notices-media-store";
+import { readNavbarConfig } from "@/lib/navbar-config-server";
+import { mediaOnCurrentNotice, publicHistoryWindow } from "@/lib/status-notices";
+import { readStatusNotices } from "@/lib/status-notices-server";
 
 /** The one "no" (invariant 3). */
 export function noticeMediaNotFound(): NextResponse {
@@ -104,7 +112,22 @@ export async function servePublicNoticeMedia(request: NextRequest, id: string, v
       return noticeMediaNotFound();
     }
   }
+  if (await hiddenWithHistoryOff(id)) return noticeMediaNotFound();
   return serveNoticeMedia(request, { id }, variant, { admin: false });
+}
+
+/**
+ * Invariant 6: with public history off, a live photo whose notice has ended (or
+ * that no notice in the store lists) is not served. Asked only for a photo that
+ * is already known to be live, so made-up ids never reach it.
+ *
+ * FAILURE MODES: the settings file unreadable → read as defaults (history off);
+ * the notices unreadable → their last good copy, or none (the photo is then
+ * hidden). Both err towards not serving.
+ */
+async function hiddenWithHistoryOff(id: string): Promise<boolean> {
+  if (publicHistoryWindow(await readNavbarConfig()).enabled) return false;
+  return !mediaOnCurrentNotice(await readStatusNotices(), id, Date.now());
 }
 
 /**

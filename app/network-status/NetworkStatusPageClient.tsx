@@ -11,7 +11,9 @@ import {
   bandStateLine,
   buildStatusView,
   cardMatchesService,
+  shownStatusTab,
   statusTabCounts,
+  visibleStatusTabs,
   heroColoursFor,
   unknownStatus,
   updateCountLabel,
@@ -132,7 +134,7 @@ function IncidentCard({ card, expanded, onToggle }: IncidentCardProps) {
 
 export default function NetworkStatusPageClient({ initialStatus }: { initialStatus: NetworkStatus }) {
   const { status: live, isLoading, isError } = useNetworkStatus(true, REFRESH_SECONDS, initialStatus, true);
-  const [tab, setTab] = useState<StatusTab>("outages");
+  const [pickedTab, setTab] = useState<StatusTab>("outages");
   const [picked, setPicked] = useState<string | null>(null);
   // Incidents whose earlier updates the visitor opened, by card key (the notice id).
   // Kept here rather than in the card so the 30-second refresh, a tab change or a
@@ -166,6 +168,12 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
   const status = live ?? unknownStatus(initialStatus.checkedAt);
   const overall: NetworkState = unavailable ? "unknown" : status.state;
   const meta = STATUS_META[overall];
+  // Past incidents are shown only when the admin switched public history on. While it is off
+  // there is no Resolved tab, the resolved list is never asked for, and a visitor who was on
+  // that tab is shown the first one.
+  const historyOn = status.historyEnabled;
+  const tabs = visibleStatusTabs(historyOn);
+  const tab = shownStatusTab(pickedTab, historyOn);
 
   // Built from the same instant the server used for the overall state (status.generatedAt),
   // so the summary and the cards can never disagree about a maintenance phase.
@@ -187,10 +195,10 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
     setResolvedPage(1);
   }
   const historyRefresh = tab === "resolved" ? status.generatedAt : "";
-  const history = useResolvedHistory(resolvedPage, service, historyRefresh);
+  const history = useResolvedHistory(resolvedPage, service, historyRefresh, historyOn);
   // The count on the Resolved tab is for every service. With no service picked, the list above
   // is already that one; with a service picked, its first page is asked for all services too.
-  const allHistory = useResolvedHistory(1, null, historyRefresh, service !== null);
+  const allHistory = useResolvedHistory(1, null, historyRefresh, historyOn && service !== null);
   const everyService = service === null ? history : allHistory;
   const [allResolvedTotal, setAllResolvedTotal] = useState<number | null>(null);
   if (everyService.data !== null && everyService.data.total !== allResolvedTotal) setAllResolvedTotal(everyService.data.total);
@@ -211,12 +219,12 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
   const scopeState = service === null ? overall : status.groups.find((g) => g.name === service)?.state ?? "unknown";
 
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const index = STATUS_TABS.indexOf(tab);
+    const index = tabs.indexOf(tab);
     const next =
-      event.key === "ArrowRight" ? STATUS_TABS[(index + 1) % STATUS_TABS.length]
-      : event.key === "ArrowLeft" ? STATUS_TABS[(index + STATUS_TABS.length - 1) % STATUS_TABS.length]
-      : event.key === "Home" ? STATUS_TABS[0]
-      : event.key === "End" ? STATUS_TABS[STATUS_TABS.length - 1]
+      event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length]
+      : event.key === "ArrowLeft" ? tabs[(index + tabs.length - 1) % tabs.length]
+      : event.key === "Home" ? tabs[0]
+      : event.key === "End" ? tabs[tabs.length - 1]
       : null;
     if (next === null) return;
     event.preventDefault();
@@ -257,7 +265,7 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
             </p>
           </div>
           <div className={styles.tabs} role="tablist" aria-label="Incident lists">
-            {STATUS_TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t}
                 type="button"

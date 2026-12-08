@@ -30,7 +30,7 @@ vi.mock('@/lib/prisma', async () => {
   return { prisma: fakeDb.client, default: fakeDb.client }
 })
 const config = vi.hoisted(() => ({
-  value: { statusEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'], statusTimezone: 'Africa/Johannesburg', noticeShowOutages: true, noticeShowMaintenanceInProgress: true, noticeShowMaintenanceUpcoming: true } as Record<string, unknown>,
+  value: { statusEnabled: true, statusPublicHistoryEnabled: true, statusFeedUrl: '', statusExtraServices: ['Voice'], statusTimezone: 'Africa/Johannesburg', noticeShowOutages: true, noticeShowMaintenanceInProgress: true, noticeShowMaintenanceUpcoming: true } as Record<string, unknown>,
 }))
 vi.mock('@/lib/navbar-config-server', () => ({
   readNavbarConfig: vi.fn(async () => config.value),
