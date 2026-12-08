@@ -48,6 +48,9 @@ services:
       MEDIA_URL: ${MEDIA_URL}
       # Origins the admin may be used from (same-origin check on uploads).
       ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:-https://backend.${BASE_DOMAIN},https://www.${BASE_DOMAIN}}
+      # Optional: "1" puts section content in the server HTML; HOSTS limits it to a comma-separated host list (empty = all).
+      SSR_SECTIONS: ${SSR_SECTIONS:-}
+      SSR_SECTIONS_HOSTS: ${SSR_SECTIONS_HOSTS:-}
     volumes:
       - uploads:/app/public/uploads
       - images_uploads:/app/public/images/uploads
