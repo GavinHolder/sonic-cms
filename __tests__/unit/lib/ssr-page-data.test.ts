@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const readSectionsForPage = vi.fn();
-const readPageWithSections = vi.fn();
+const readPageWithSectionRows = vi.fn();
 
 vi.mock("@/lib/server/public-sections", () => ({
   readSectionsForPage: (...a: unknown[]) => readSectionsForPage(...a),
-  readPageWithSections: (...a: unknown[]) => readPageWithSections(...a),
+  readPageWithSectionRows: (...a: unknown[]) => readPageWithSectionRows(...a),
 }));
 
 import { loadInitialSections, loadInitialFullPage } from "@/lib/server/ssr-page-data";
@@ -15,25 +15,28 @@ const sectionRows = [
   { id: "s1", enabled: true, order: 0, content: { h: "Live" }, contentDraft: { h: "Draft" }, createdBy: "u1", updatedAt: date },
   { id: "s2", enabled: false, order: 1, content: { h: "Off" }, contentDraft: null, createdBy: "u1", updatedAt: date },
 ];
-const apiPage = (over: Record<string, unknown> = {}) => ({
-  id: "p1",
-  slug: "about",
-  title: "About",
-  type: "full",
-  enabled: true,
-  status: "PUBLISHED",
-  formConfig: null,
-  metaTitle: "seo only",
-  createdBy: "admin",
-  createdAt: date,
-  updatedAt: date,
-  sections: [{ id: "s1", configDraft: { secret: "draft" }, createdBy: "admin" }],
-  ...over,
+/** What the single page read returns: page fields + raw section rows. */
+const found = (over: Record<string, unknown> = {}, rows: unknown[] = sectionRows) => ({
+  page: {
+    id: "p1",
+    slug: "about",
+    title: "About",
+    type: "full",
+    enabled: true,
+    // Not part of the client page config; must not reach the props even if present.
+    status: "PUBLISHED",
+    metaTitle: "seo only",
+    createdBy: "admin",
+    createdAt: date,
+    updatedAt: date,
+    ...over,
+  },
+  sectionRows: rows,
 });
 
 beforeEach(() => {
   readSectionsForPage.mockReset();
-  readPageWithSections.mockReset();
+  readPageWithSectionRows.mockReset();
   delete process.env.SSR_SECTIONS;
   delete process.env.SSR_SECTIONS_HOSTS;
 });
@@ -87,17 +90,18 @@ describe("loadInitialSections", () => {
 describe("loadInitialFullPage", () => {
   it("returns null without touching the database when the flag is unset", async () => {
     expect(await loadInitialFullPage("about", "site.test")).toBeNull();
-    expect(readPageWithSections).not.toHaveBeenCalled();
+    expect(readPageWithSectionRows).not.toHaveBeenCalled();
     expect(readSectionsForPage).not.toHaveBeenCalled();
   });
 
-  it("returns the client page config and enabled sections for an enabled full page", async () => {
+  it("returns the client page config and enabled sections for an enabled full page, from one read", async () => {
     process.env.SSR_SECTIONS = "1";
-    readPageWithSections.mockResolvedValue(apiPage());
-    readSectionsForPage.mockResolvedValue(sectionRows);
+    readPageWithSectionRows.mockResolvedValue(found());
     const out = await loadInitialFullPage("about", "site.test");
-    expect(readPageWithSections).toHaveBeenCalledWith("about");
-    expect(readSectionsForPage).toHaveBeenCalledWith("about");
+    expect(readPageWithSectionRows).toHaveBeenCalledTimes(1);
+    expect(readPageWithSectionRows).toHaveBeenCalledWith("about");
+    // The sections come from that same read: no second lookup.
+    expect(readSectionsForPage).not.toHaveBeenCalled();
     // Exactly what mapApiPage gives the client after a fetch: no SEO/admin fields, no drafts.
     expect(out?.page).toEqual({
       id: "p1",
@@ -115,7 +119,7 @@ describe("loadInitialFullPage", () => {
   it("returns null for page types that keep the client path", async () => {
     process.env.SSR_SECTIONS = "1";
     for (const type of ["form", "pdf", "designer", "standalone", "landing", "tab"]) {
-      readPageWithSections.mockResolvedValue(apiPage({ type }));
+      readPageWithSectionRows.mockResolvedValue(found({ type }));
       expect(await loadInitialFullPage("about", "site.test")).toBeNull();
     }
     expect(readSectionsForPage).not.toHaveBeenCalled();
@@ -123,25 +127,25 @@ describe("loadInitialFullPage", () => {
 
   it("returns null for a disabled or missing page", async () => {
     process.env.SSR_SECTIONS = "1";
-    readPageWithSections.mockResolvedValue(apiPage({ enabled: false }));
+    readPageWithSectionRows.mockResolvedValue(found({ enabled: false }));
     expect(await loadInitialFullPage("about", "site.test")).toBeNull();
-    readPageWithSections.mockResolvedValue(null);
+    readPageWithSectionRows.mockResolvedValue(null);
     expect(await loadInitialFullPage("about", "site.test")).toBeNull();
   });
 
-  it("gives an empty section list when the sections lookup finds no page, as the client fetch does", async () => {
+  it("gives an empty section list for a full page with no sections or none enabled, as the client fetch does", async () => {
     process.env.SSR_SECTIONS = "1";
-    readPageWithSections.mockResolvedValue(apiPage());
-    readSectionsForPage.mockResolvedValue(null);
+    readPageWithSectionRows.mockResolvedValue(found({}, []));
+    expect((await loadInitialFullPage("about", "site.test"))?.sections).toEqual([]);
+    readPageWithSectionRows.mockResolvedValue(found({}, [sectionRows[1]]));
     expect((await loadInitialFullPage("about", "site.test"))?.sections).toEqual([]);
   });
 
-  it("returns null, not an error, when either read fails", async () => {
+  it("returns null, not an error, when the read fails or returns an unexpected shape", async () => {
     process.env.SSR_SECTIONS = "1";
-    readPageWithSections.mockRejectedValue(new Error("db down"));
+    readPageWithSectionRows.mockRejectedValue(new Error("db down"));
     expect(await loadInitialFullPage("about", "site.test")).toBeNull();
-    readPageWithSections.mockResolvedValue(apiPage());
-    readSectionsForPage.mockRejectedValue(new Error("db down"));
+    readPageWithSectionRows.mockResolvedValue({ page: found().page, sectionRows: undefined });
     expect(await loadInitialFullPage("about", "site.test")).toBeNull();
   });
 });

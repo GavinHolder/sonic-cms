@@ -28,6 +28,11 @@ export const PRISMA_TO_CLIENT: Partial<Record<PageType, string>> = {
   [PageType.STANDALONE]: "standalone",
 };
 
+/** The page type name the public API and the client use ("FULL_PAGE" → "full"). */
+function toClientPageType(type: PageType): string {
+  return PRISMA_TO_CLIENT[type] ?? type.toLowerCase();
+}
+
 /**
  * All section rows of the page with this slug, in display order, or null when
  * there is no such page. `ensurePage` lets the API route keep its "auto-create the
@@ -87,7 +92,7 @@ export async function readPageWithSections(slug: string) {
     id: page.id,
     slug: page.slug,
     title: page.title,
-    type: PRISMA_TO_CLIENT[page.type as PageType] ?? page.type.toLowerCase(),
+    type: toClientPageType(page.type as PageType),
     enabled: page.enabled,
     status: page.status,
     formConfig: page.formConfig ?? null,
@@ -123,5 +128,35 @@ export async function readPageWithSections(slug: string) {
       createdAt: section.createdAt,
       updatedAt: section.updatedAt,
     })),
+  };
+}
+
+/**
+ * ONE read for a server-rendered page: the fields the client page config is built
+ * from, plus the page's raw section rows in display order (the same rows
+ * readSectionsForPage returns), or null when the slug has no row.
+ *
+ * For the server pages only; the API routes keep their own readers above, so their
+ * JSON is untouched. Loads no draft-only relations, authors or elements.
+ */
+export async function readPageWithSectionRows(slug: string) {
+  const page = await prisma.page.findUnique({
+    where: { slug },
+    include: { sections: { orderBy: { order: "asc" } } },
+  });
+
+  if (!page) return null;
+
+  return {
+    page: {
+      id: page.id,
+      slug: page.slug,
+      title: page.title,
+      type: toClientPageType(page.type as PageType),
+      enabled: page.enabled,
+      createdAt: page.createdAt,
+      updatedAt: page.updatedAt,
+    },
+    sectionRows: page.sections,
   };
 }

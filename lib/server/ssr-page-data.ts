@@ -12,7 +12,7 @@ import type { SectionConfig } from "@/types/section";
 import type { PageConfig } from "@/types/page";
 import { mapApiPage } from "@/lib/page-manager";
 import { ssrSectionsEnabled, toServerSectionProps } from "@/lib/ssr-sections";
-import { readPageWithSections, readSectionsForPage } from "@/lib/server/public-sections";
+import { readPageWithSectionRows, readSectionsForPage } from "@/lib/server/public-sections";
 
 export interface InitialFullPage {
   page: PageConfig;
@@ -57,8 +57,7 @@ export async function loadInitialSections(
  * FAILURE MODES:
  * - Database error or unexpected row shape → null → client fetch, as before.
  * - Page disabled or missing → null → client path renders its own not-found.
- * - Sections lookup finds no page → empty list, the same result getSections()
- *   gives the client for a 404.
+ * - Page has no sections → empty list, as getSections() gives the client.
  */
 export async function loadInitialFullPage(
   slug: string,
@@ -66,16 +65,16 @@ export async function loadInitialFullPage(
 ): Promise<InitialFullPage | null> {
   if (!ssrSectionsEnabled(ssrEnv(), host)) return null;
   try {
-    const apiPage = await readPageWithSections(slug);
-    if (!apiPage) return null;
+    // One read: the page and its section rows together.
+    const found = await readPageWithSectionRows(slug);
+    if (!found) return null;
     // Same mapping the client applies to the API response; JSON round-trip first so
     // Dates are strings, as they are after a fetch. mapApiPage keeps only the public
-    // page config (no section drafts, no SEO/admin fields).
-    const page = mapApiPage(JSON.parse(JSON.stringify(apiPage)));
+    // page config (no SEO/admin fields).
+    const page = mapApiPage(JSON.parse(JSON.stringify(found.page)));
     if (!page.enabled || page.type !== "full") return null;
 
-    const rows = await readSectionsForPage(slug);
-    const sections = rows ? (toServerSectionProps(rows) as unknown as SectionConfig[]) : [];
+    const sections = toServerSectionProps(found.sectionRows) as unknown as SectionConfig[];
     return { page, sections };
   } catch {
     return null;

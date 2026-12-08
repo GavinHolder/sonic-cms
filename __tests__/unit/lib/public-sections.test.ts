@@ -10,7 +10,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-import { readSectionsForPage, readPageWithSections } from "@/lib/server/public-sections";
+import { readSectionsForPage, readPageWithSections, readPageWithSectionRows } from "@/lib/server/public-sections";
 
 beforeEach(() => {
   pageFindUnique.mockReset();
@@ -203,5 +203,71 @@ describe("readPageWithSections (GET /api/pages/[slug] read path)", () => {
   it("returns null (route answers 404) when the slug has no row", async () => {
     pageFindUnique.mockResolvedValue(null);
     expect(await readPageWithSections("nope")).toBeNull();
+  });
+});
+
+describe("readPageWithSectionRows (server pages: page + sections in one read)", () => {
+  const date = new Date("2026-05-06T07:08:09.000Z");
+  const rows = [
+    { id: "s1", order: 0, enabled: true, content: { a: 1 }, contentDraft: { a: 2 } },
+    { id: "s2", order: 1, enabled: false, content: {}, contentDraft: null },
+  ];
+  const row = {
+    id: "p1",
+    slug: "about",
+    title: "About",
+    type: "FULL_PAGE",
+    enabled: true,
+    status: "PUBLISHED",
+    metaTitle: "seo only",
+    createdAt: date,
+    updatedAt: date,
+    sections: rows,
+  };
+
+  it("asks once, for the page with its sections in display order, and never queries sections separately", async () => {
+    pageFindUnique.mockResolvedValue(row);
+    await readPageWithSectionRows("about");
+    expect(pageFindUnique).toHaveBeenCalledTimes(1);
+    expect(pageFindUnique).toHaveBeenCalledWith({
+      where: { slug: "about" },
+      include: { sections: { orderBy: { order: "asc" } } },
+    });
+    expect(sectionFindMany).not.toHaveBeenCalled();
+  });
+
+  it("returns only the page-config fields and the raw section rows untouched", async () => {
+    pageFindUnique.mockResolvedValue(row);
+    const out = await readPageWithSectionRows("about");
+    expect(out?.page).toEqual({
+      id: "p1",
+      slug: "about",
+      title: "About",
+      type: "full",
+      enabled: true,
+      createdAt: date,
+      updatedAt: date,
+    });
+    expect(out?.sectionRows).toBe(rows);
+  });
+
+  it("names the page type exactly as readPageWithSections does", async () => {
+    for (const type of ["FORM", "PDF", "DESIGNER", "FULL_PAGE", "LANDING", "TAB_PAGE", "STANDALONE", "SOMETHING_NEW"]) {
+      pageFindUnique.mockResolvedValue({
+        ...row,
+        type,
+        createdByUser: { username: "admin", firstName: null, lastName: null },
+        sections: [],
+      });
+      const viaApiReader = (await readPageWithSections("about"))?.type;
+      expect((await readPageWithSectionRows("about"))?.page.type).toBe(viaApiReader);
+    }
+  });
+
+  it("returns null when the slug has no row and lets a database error propagate", async () => {
+    pageFindUnique.mockResolvedValue(null);
+    expect(await readPageWithSectionRows("nope")).toBeNull();
+    pageFindUnique.mockRejectedValue(new Error("db down"));
+    await expect(readPageWithSectionRows("about")).rejects.toThrow("db down");
   });
 });
