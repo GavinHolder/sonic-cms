@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import prisma from "@/lib/prisma";
+import { notFound } from "next/navigation";
 import { fetchSeoConfig, buildMetadata } from "@/lib/metadata-generator";
+import { fetchPageSeo, isPublicSlugNotFound } from "@/lib/public-page-lookup";
 import PageClient from "./PageClient";
 
 interface Props {
@@ -11,27 +12,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const [seoConfig, page] = await Promise.all([
     fetchSeoConfig(),
-    prisma.page.findUnique({
-      where: { slug },
-      select: {
-        title: true,
-        metaTitle: true,
-        metaDescription: true,
-        metaKeywords: true,
-        ogTitle: true,
-        ogDescription: true,
-        ogImage: true,
-        canonicalUrl: true,
-        noindex: true,
-        nofollow: true,
-      },
-    }),
+    fetchPageSeo(slug),
   ]);
 
   if (!page) return buildMetadata(null, seoConfig);
   return buildMetadata({ ...page, slug }, seoConfig);
 }
 
-export default function DynamicPage({ params }: Props) {
+export default async function DynamicPage({ params }: Props) {
+  // Real HTTP 404 only when the slug certainly has no enabled page row, which is the
+  // case PageClient already renders as not-found. A lookup error falls through.
+  const { slug } = await params;
+  if (await isPublicSlugNotFound(slug)) notFound();
   return <PageClient params={params} />;
 }
