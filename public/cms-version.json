@@ -1,16 +1,14 @@
 {
-  "version": "1.93.2",
+  "version": "1.94.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-08",
   "changelog": {
-    "features": [],
+    "features": [
+      "Optional server-side page content: when the SSR_SECTIONS setting is switched on, the homepage and standard pages include their real content in the page source, for crawlers that do not run JavaScript. Off by default; nothing changes until it is enabled",
+      "Deploy template: non-canonical hosts (admin and staging) send a noindex header"
+    ],
     "bugfixes": [
-      "Sitemap: now lists the coverage, network status and policies pages while they are switched on",
-      "Page-not-found pages now send search engines a single noindex signal instead of two conflicting ones",
-      "The real company name is in the page HTML from the first response, not a placeholder",
-      "Gallery page: has a full title and a canonical address",
-      "SEO score: no longer gives image-alt credit to pages with no images (scores may drop slightly)",
-      "Homepage canonical address is built without a double slash"
+      "Section and page API routes read through one shared reader (no behaviour change)"
     ],
     "breaking": []
   }

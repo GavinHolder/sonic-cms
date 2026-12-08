@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-08] v1.94.0 — Optional server-side page content
+
+### Added
+- Optional server-side page content. When the `SSR_SECTIONS` setting is switched on, the homepage and standard pages include their real content in the page source, for crawlers that do not run JavaScript. It is off by default, so nothing changes until it is enabled.
+- Deploy template: non-canonical hosts (admin and staging) send a noindex header.
+
+### Changed
+- Section and page API routes read through one shared reader. No behaviour change.
+
+---
+
 ## [2026-12-08] v1.93.2 — Sitemap, page titles and SEO score fixes
 
 ### Fixed
