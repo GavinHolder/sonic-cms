@@ -69,6 +69,9 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
 
   // Whether visitors see past incidents at all, read exactly as the server reads it (anything but a saved "on" is off).
   const historyOn = publicHistoryWindow(config).enabled;
+  // While history is off the days field cannot be edited, so it shows no error either. A half-typed
+  // number never reached the config (only a valid one does), so the saved value is still the last valid one.
+  const historyDaysError = historyOn && !historyDaysValid;
 
   // Roll-up and site timezone, read exactly as the server reads them (a missing or wrong saved value shows as off / UTC).
   const { rule: blipRule, timezone } = historySettings(config);
@@ -221,12 +224,12 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
                 min={MIN_PUBLIC_RESOLVED_DAYS}
                 max={MAX_PUBLIC_RESOLVED_DAYS}
                 step={1}
-                className={`form-control ${historyDaysValid ? "" : "is-invalid"}`}
+                className={`form-control ${historyDaysError ? "is-invalid" : ""}`}
                 id="statusPublicHistoryDays"
                 value={historyDaysText}
                 disabled={!historyOn}
-                aria-invalid={!historyDaysValid}
-                aria-describedby={`statusPublicHistoryDaysHelp${historyDaysValid ? "" : " statusPublicHistoryDaysError"}`}
+                aria-invalid={historyDaysError}
+                aria-describedby={`statusPublicHistoryDaysHelp${historyDaysError ? " statusPublicHistoryDaysError" : ""}`}
                 onChange={(e) => {
                   const text = e.target.value;
                   setHistoryDaysText(text);
@@ -238,7 +241,7 @@ export default function NetworkStatusSettingsCard({ config, setField, onFeedUrlE
               />
               <span className="input-group-text">days</span>
             </div>
-            {!historyDaysValid && (
+            {historyDaysError && (
               <div id="statusPublicHistoryDaysError" className="invalid-feedback d-block" role="alert">
                 Enter a whole number from {MIN_PUBLIC_RESOLVED_DAYS} to {MAX_PUBLIC_RESOLVED_DAYS}. Until then the last valid value
                 ({savedHistoryDays}) is kept.

@@ -9,6 +9,7 @@ import {
 import { feedIncidentsWithin, publicFeedIncidents } from '@/lib/status-feed-incidents'
 import {
   buildStatusView,
+  knownHistoryEnabled,
   mergeNoticesIntoStatus,
   parseNetworkStatus,
   sanitiseStatusFeed,
@@ -203,6 +204,21 @@ describe('the tabs of the public page', () => {
     expect(shownStatusTab('resolved', true)).toBe('resolved')
     expect(shownStatusTab('maintenance', false)).toBe('maintenance')
     expect(shownStatusTab('outages', false)).toBe('outages')
+  })
+})
+
+describe('knownHistoryEnabled — a failed refresh never changes which tabs there are', () => {
+  it('follows every answer that arrives', () => {
+    expect(knownHistoryEnabled({ historyEnabled: true }, false)).toBe(true)
+    expect(knownHistoryEnabled({ historyEnabled: false }, true)).toBe(false)
+  })
+
+  it('keeps the last known value while there is no answer', () => {
+    expect(knownHistoryEnabled(null, true)).toBe(true)
+    expect(knownHistoryEnabled(null, false)).toBe(false)
+    // The fallback status drawn after a failed refresh says "off"; it is not an answer and must not be used for this.
+    expect(shownStatusTab('resolved', knownHistoryEnabled(null, true))).toBe('resolved')
+    expect(visibleStatusTabs(knownHistoryEnabled(null, true))).toContain('resolved')
   })
 })
 

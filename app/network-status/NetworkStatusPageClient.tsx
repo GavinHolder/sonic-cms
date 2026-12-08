@@ -11,6 +11,7 @@ import {
   bandStateLine,
   buildStatusView,
   cardMatchesService,
+  knownHistoryEnabled,
   shownStatusTab,
   statusTabCounts,
   visibleStatusTabs,
@@ -26,7 +27,7 @@ import {
 } from "@/lib/network-status";
 import { useNetworkStatus } from "@/components/layout/useNetworkStatus";
 import LocalTime, { useHydrated } from "@/components/network-status/LocalTime";
-import { areaBadges } from "@/lib/status-notices";
+import { areaBadges, daysLabel } from "@/lib/status-notices";
 import { maintenanceWindow } from "@/lib/maintenance-window";
 import AreaBadges from "./AreaBadges";
 import IncidentThread from "./IncidentThread";
@@ -171,7 +172,11 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
   // Past incidents are shown only when the admin switched public history on. While it is off
   // there is no Resolved tab, the resolved list is never asked for, and a visitor who was on
   // that tab is shown the first one.
-  const historyOn = status.historyEnabled;
+  // A refresh that fails gives no answer: the last value that did arrive is kept (first the
+  // server-drawn one), so the tab never comes or goes because of a failed request.
+  const [lastHistoryOn, setLastHistoryOn] = useState(initialStatus.historyEnabled);
+  const historyOn = knownHistoryEnabled(live, lastHistoryOn);
+  if (historyOn !== lastHistoryOn) setLastHistoryOn(historyOn);
   const tabs = visibleStatusTabs(historyOn);
   const tab = shownStatusTab(pickedTab, historyOn);
 
@@ -235,7 +240,7 @@ export default function NetworkStatusPageClient({ initialStatus }: { initialStat
   let emptyTitle = `${STATUS_TAB_EMPTY[tab]}${service !== null ? ` on ${service}` : ""}`;
   let emptyText: string | null =
     tab === "maintenance" ? "Planned work is listed here ahead of time."
-    : tab === "resolved" ? "Incidents from the last 30 days are listed here."
+    : tab === "resolved" ? (history.last !== null ? `Incidents from the last ${daysLabel(history.last.windowDays)} are listed here.` : null)
     : scopeState === "operational" ? "Running normally."
     : null;
   let emptySymbol: StatusSymbol = tab === "outages" && scopeState === "operational" ? "tick" : "info";

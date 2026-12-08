@@ -554,6 +554,15 @@ export function shownStatusTab(picked: StatusTab, historyEnabled: boolean): Stat
   return visibleStatusTabs(historyEnabled).includes(picked) ? picked : STATUS_TABS[0];
 }
 
+/**
+ * Whether the page shows past incidents right now: what the latest answer says,
+ * or, while there is no answer (a refresh failed), the last value that did
+ * arrive. A failed refresh must never add or remove the Resolved tab.
+ */
+export function knownHistoryEnabled(live: Pick<NetworkStatus, "historyEnabled"> | null, lastKnown: boolean): boolean {
+  return live === null ? lastKnown : live.historyEnabled;
+}
+
 export const STATUS_TAB_EMPTY: Record<StatusTab, string> = {
   outages: "No current outages",
   maintenance: "No maintenance planned",
