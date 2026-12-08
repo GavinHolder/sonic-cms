@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { computeSeoScore, type SeoScoreInput } from "@/lib/seo-score";
+import { pageCanonicalUrl } from "@/lib/canonical-url";
 
 export type PageClassification = "protected" | "monitored" | "new";
 
@@ -106,7 +107,7 @@ export function autoFillFields(
     if (src) result.ogDescription = src;
   }
   if (!page.canonicalUrl && !skip.has("canonicalUrl") && ctx.canonicalBase) {
-    result.canonicalUrl = `${ctx.canonicalBase}/${page.slug}`;
+    result.canonicalUrl = pageCanonicalUrl(ctx.canonicalBase, page.slug);
   }
   return result;
 }
@@ -224,7 +225,7 @@ export async function runSeoEngine(): Promise<EngineRunResult> {
 
     // Canonical redirect check (cap at 15 pages to avoid rate limits)
     if (canonicalBase && pages.indexOf(page) < 15) {
-      const pageUrl = page.canonicalUrl ?? `${canonicalBase}/${page.slug}`;
+      const pageUrl = page.canonicalUrl ?? pageCanonicalUrl(canonicalBase, page.slug);
       try {
         const check = await checkCanonicalBaseRedirects(pageUrl);
         if (check.redirected) {
