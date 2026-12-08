@@ -4667,6 +4667,45 @@ Add a \`coverage-map\` block inside any FLEXIBLE section to embed the map on you
 The embedded map shows the full search bar, geolocation button, and clickable regions.
 `;
 
+const NETWORK_STATUS_PUBLIC_DOCS = `
+# Network Status — Public Status Page
+
+The public status page shows visitors what is affecting the network **right now**. By default it lists active outages and maintenance only (planned or under way). Past incidents are hidden unless you switch them on.
+
+---
+
+## What Visitors See by Default
+
+- **Active outages and maintenance only** — there is no Resolved tab.
+- **A resolved notice leaves the public page** — once staff resolve an outage or close maintenance, it disappears. A page a visitor already has open catches up within about a minute.
+- **Its photos stop being served publicly** — photos attached to a resolved notice are no longer available to visitors.
+
+---
+
+## Showing Past Incidents
+
+Both settings are in the Network Status settings.
+
+| Setting | What it does |
+|---------|--------------|
+| **Show past incidents on the public status page** | Off by default. Switch it on to bring back the **Resolved** tab, where resolved outages and completed maintenance are listed. |
+| **Show resolved notices to visitors for** … days | How far back visitors can see, from **1 to 30 days**. Older notices are hidden from the public page only. |
+
+While the switch is off, the days field is greyed out and not used. The number is kept for when you switch past incidents on again.
+
+---
+
+## Staff History Is Unaffected
+
+Neither setting changes what staff see. **Update history** in the admin always lists every notice, however old, whether or not visitors can see it.
+
+---
+
+## Maintenance Past Its Planned End
+
+Maintenance that has passed its planned end but has not been closed by staff still shows to visitors as in progress for up to **24 hours**. Closing it removes it from the public page straight away.
+`;
+
 const COVERAGE_MAP_ADMIN = `
 # Coverage Map — Admin Management
 
@@ -9079,6 +9118,14 @@ export const DOC_TOPICS: DocTopic[] = [
     children: [
       { id: "coverage-overview",  label: "Overview & Setup",        icon: "bi-info-circle",   content: COVERAGE_MAP_OVERVIEW },
       { id: "coverage-admin",     label: "Admin: Maps & Regions",   icon: "bi-pencil-square", content: COVERAGE_MAP_ADMIN },
+    ],
+  },
+  {
+    id: "network-status",
+    label: "Network Status",
+    icon: "bi-activity",
+    children: [
+      { id: "network-status-public", label: "Public status page", icon: "bi-globe", content: NETWORK_STATUS_PUBLIC_DOCS },
     ],
   },
   {
