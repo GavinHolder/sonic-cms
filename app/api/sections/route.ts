@@ -3,6 +3,7 @@ import { validateSectionContentFields } from '@/lib/section-content-validation';
 import prisma from '@/lib/prisma';
 import { requireRole } from '@/lib/api-middleware';
 import { updateSectionKeepStamp } from '@/lib/section-write-guard';
+import { readSectionsForPage } from '@/lib/server/public-sections';
 
 /** Auto-create the landing page if it has been wiped (e.g. after a clean-slate reset) */
 async function ensureLandingPage(slug: string) {
@@ -32,27 +33,16 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const pageSlug = searchParams.get('pageSlug') || '/';
 
-    // Find the page — auto-create landing page if missing
-    let page = await prisma.page.findUnique({
-      where: { slug: pageSlug },
-    });
+    // Find the page (auto-create landing page if missing) and get all its sections.
+    // Shared reader: the server pages render from this same query.
+    const sections = await readSectionsForPage(pageSlug, ensureLandingPage);
 
-    if (!page) {
-      page = await ensureLandingPage(pageSlug);
-    }
-
-    if (!page) {
+    if (!sections) {
       return NextResponse.json(
         { success: false, error: 'Page not found' },
         { status: 404 }
       );
     }
-
-    // Get all sections for this page
-    const sections = await prisma.section.findMany({
-      where: { pageId: page.id },
-      orderBy: { order: 'asc' },
-    });
 
     // No Cache-Control here previously meant browsers were free to apply their own
     // heuristic caching to this response — confirmed live twice this session (a
