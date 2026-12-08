@@ -111,8 +111,8 @@ export default function CTAFooter({
   const wrapCard = (el: React.ReactElement) =>
     cta.card ? <div className={cta.card.className} style={cta.card.style}>{el}</div> : el;
 
-  // Design fonts: same non-blocking render-time hint the Hero uses (deduped by href).
-  if (cta.fonts.length > 0) {
+  // Design fonts: same non-blocking render-time hint the Hero uses (deduped by href). Browser only, as in the Hero.
+  if (typeof window !== "undefined" && cta.fonts.length > 0) {
     try {
       preconnect(HERO_FONT_ORIGINS.css);
       preconnect(HERO_FONT_ORIGINS.files, { crossOrigin: "anonymous" });

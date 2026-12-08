@@ -285,8 +285,9 @@ export default function HeroCarousel({ section, forcePaused, forceViewport }: He
   // APIs: they hoist a <link> into <head> (into the server HTML when this component renders on the server) WITHOUT
   // suspending the commit — unlike rendering a <link rel="stylesheet" precedence>, which React holds the commit for until
   // the stylesheet loads, so a slow or blocked font CDN would delay the whole hero. Deduped by href, so re-renders are free.
-  // (Sections are currently fetched client-side, so today this runs on the client at the hero's first render.)
-  if (heroFontFamilies.length > 0) {
+  // Browser only: when the hero is rendered on the server (the SSR_SECTIONS markup copy) the hint is skipped, so no
+  // font stylesheet is put in the server HTML's <head>, where it would block first paint for every visitor.
+  if (typeof window !== "undefined" && heroFontFamilies.length > 0) {
     preconnect(HERO_FONT_ORIGINS.css);
     preconnect(HERO_FONT_ORIGINS.files, { crossOrigin: "anonymous" });
     for (const family of heroFontFamilies) preinit(heroFontHref(family), { as: "style", precedence: "default" });
