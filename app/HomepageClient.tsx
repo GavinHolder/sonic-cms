@@ -3,9 +3,11 @@
 import { useState, useEffect } from "react";
 import DynamicSection from "@/components/sections/DynamicSection";
 import SectionNavButtons from "@/components/ui/SectionNavButtons";
+import ServerSectionMarkup from "@/components/sections/ServerSectionMarkup";
 import type { SectionConfig } from "@/types/section";
 import { getSections } from "@/lib/section-manager";
 import { isHeroSectionType } from "@/lib/section-rules";
+import { isSafeForServerMarkup } from "@/lib/ssr-sections";
 /**
  * Homepage
  *
@@ -17,12 +19,39 @@ import { isHeroSectionType } from "@/lib/section-rules";
  * This matches the prototype branch behavior exactly.
  */
 
-export default function HomepageClient() {
-  const [sections, setSections] = useState<SectionConfig[]>([]);
+/**
+ * `initialSections` (optional) is the server-loaded section list, passed only when
+ * SSR_SECTIONS is on. Without it this component behaves exactly as before.
+ *
+ * ASSUMPTIONS:
+ * 1. initialSections has the /api/sections data shape (enabled sections only,
+ *    no draft content) and does not change for the life of the page.
+ * 2. The first render (server and browser) still shows the spinner; the real
+ *    section tree only ever mounts in the browser, after the effect below.
+ *
+ * FAILURE MODES:
+ * - No initialSections (flag off, server read failed, preview route) → client
+ *   fetch, as before.
+ * - A section throws while the server renders the markup copy → that section is
+ *   left out of the HTML (see ServerSectionMarkup); the live page is unaffected.
+ */
+export default function HomepageClient({
+  initialSections = null,
+}: {
+  initialSections?: SectionConfig[] | null;
+} = {}) {
+  const [sections, setSections] = useState<SectionConfig[]>(initialSections ?? []);
   const [loading, setLoading] = useState(true);
 
   // Load sections from database API
   useEffect(() => {
+    // Server already supplied the sections: skip the fetch and swap the spinner for
+    // the real tree, which mounts fresh in the browser exactly as after a fetch.
+    if (initialSections) {
+      setSections(initialSections);
+      setLoading(false);
+      return;
+    }
     async function loadSections() {
       try {
         const loadedSections = await getSections("/");
@@ -44,17 +73,28 @@ export default function HomepageClient() {
 
   if (loading) {
     return (
-      <div
-        className="d-flex align-items-center justify-content-center"
-        style={{ minHeight: "100vh" }}
-      >
-        <div className="text-center">
-          <div className="spinner-border text-primary mb-3" role="status">
-            <span className="visually-hidden">Loading...</span>
+      <>
+        <div
+          className="d-flex align-items-center justify-content-center"
+          style={{ minHeight: "100vh" }}
+        >
+          <div className="text-center">
+            <div className="spinner-border text-primary mb-3" role="status">
+              <span className="visually-hidden">Loading...</span>
+            </div>
+            <p className="text-muted">Loading page content...</p>
           </div>
-          <p className="text-muted">Loading page content...</p>
         </div>
-      </div>
+        {/* Server-rendered copy of the sections for readers without JavaScript.
+            Inert in a browser; removed with the spinner. Only with initialSections. */}
+        {initialSections ? (
+          <ServerSectionMarkup>
+            {enabledSections.filter(isSafeForServerMarkup).map((section) => (
+              <DynamicSection key={section.id} section={section} />
+            ))}
+          </ServerSectionMarkup>
+        ) : null}
+      </>
     );
   }
 

@@ -52,7 +52,7 @@ export function validateSlug(slug: string, _excludeId?: string): { valid: boolea
 // API helpers
 // ──────────────────────────────────────────────
 
-function mapApiPage(p: any): PageConfig {
+export function mapApiPage(p: any): PageConfig {
   return {
     id: p.id,
     slug: p.slug,
