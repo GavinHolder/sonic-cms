@@ -5,7 +5,7 @@ import prisma from "@/lib/prisma";
 import { fetchSeoConfig } from "@/lib/metadata-generator";
 import { builtInSitemapPaths } from "@/lib/sitemap-routes";
 import { listCoverageAreaOptions } from "@/lib/coverage-areas";
-import { getNetworkStatus } from "@/lib/network-status-fetch";
+import { readNavbarConfig } from "@/lib/navbar-config-server";
 import { getPlugin } from "@/lib/plugins/registry";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -23,20 +23,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // All published, indexable pages — including homepage slug "/"
   // Each built-in route is asked with the same check the route itself uses to
-  // decide between rendering and 404. A failed lookup leaves that route out; a
-  // database failure never breaks the sitemap.
+  // decide between rendering and 404. A failed feature check only leaves that
+  // route out; a failed pages query fails the sitemap rather than emptying it.
   const [pages, siteConfig, coverage, networkStatus, policies] = await Promise.all([
     prisma.page.findMany({
       where: { status: "PUBLISHED", noindex: false },
       select: { slug: true, updatedAt: true },
       orderBy: { updatedAt: "desc" },
-    }).catch(() => []),
+    }),
     prisma.siteConfig.findUnique({
       where: { id: "singleton" },
       select: { homePage: true },
     }).catch(() => null),
     listCoverageAreaOptions().then((o) => o.coverageEnabled).catch(() => false),
-    getNetworkStatus().then((r) => r.enabled).catch(() => false),
+    // The setting getNetworkStatus() gates on, read directly: no feed fetch, no writes.
+    readNavbarConfig().then((c) => c.statusEnabled === true).catch(() => false),
     getPlugin("policies").then((p) => p?.enabled === true).catch(() => false),
   ]);
 

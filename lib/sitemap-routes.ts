@@ -15,14 +15,10 @@ export interface BuiltInRouteGates {
   policies: boolean;
 }
 
-/** Built-in routes that always exist and are indexable. */
-const ALWAYS_ON_PATHS = ["services", "support", "equipment"] as const;
-
 /** Paths (no leading slash) of the built-in public routes to list in the sitemap. */
 export function builtInSitemapPaths(gates: BuiltInRouteGates): string[] {
   return [
     ...(gates.coverage ? ["coverage"] : []),
-    ...ALWAYS_ON_PATHS,
     ...(gates.networkStatus ? ["network-status"] : []),
     ...(gates.policies ? ["policies"] : []),
   ];

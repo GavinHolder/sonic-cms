@@ -3,6 +3,7 @@
  * app/[slug]/page.tsx), so both read a page's SEO fields through one query shape.
  */
 
+import { cache } from "react";
 import prisma from "@/lib/prisma";
 import { isCertainNotFound, slugLookupCandidates } from "@/lib/page-not-found-rules";
 
@@ -28,8 +29,11 @@ export function fetchPageSeo(slug: string) {
  * True only when the slug certainly has no enabled page row (the case the client
  * renderer already shows as not-found). A database error returns false so a real
  * page is never turned into a 404.
+ *
+ * Wrapped in React cache(): generateMetadata and the page share one query per
+ * request. Outside a request scope it simply calls through.
  */
-export async function isPublicSlugNotFound(slug: string): Promise<boolean> {
+export const isPublicSlugNotFound = cache(async (slug: string): Promise<boolean> => {
   try {
     const rows = await prisma.page.findMany({
       where: { slug: { in: slugLookupCandidates(slug) } },
@@ -39,4 +43,4 @@ export async function isPublicSlugNotFound(slug: string): Promise<boolean> {
   } catch {
     return isCertainNotFound(null);
   }
-}
+});
