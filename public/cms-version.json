@@ -1,14 +1,14 @@
 {
-  "version": "1.93.0",
+  "version": "1.93.1",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-08",
   "changelog": {
-    "features": [
-      "Public status page: shows active outages and maintenance only by default; anything resolved or completed is gone from the page the moment it ends",
-      "Navbar settings: new switch \"Show past incidents on the public status page\" brings back the Resolved tab; the existing days setting (1 to 30) controls how far back clients can see",
-      "Admin Update history is unchanged: staff always see everything"
+    "features": [],
+    "bugfixes": [
+      "Search engines: admin pages and internal test pages can no longer be indexed",
+      "Unknown page addresses now return a proper 404 (page not found) instead of a normal page",
+      "Homepage: the title and description shown in search results can be set from the Landing Page SEO fields"
     ],
-    "bugfixes": [],
     "breaking": []
   }
 }

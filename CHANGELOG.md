@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-08] v1.93.1 — Search engine indexing fixes
+
+### Fixed
+- Admin pages and internal test pages can no longer be indexed by search engines.
+- Unknown page addresses now return a proper 404 (page not found). Before, a made-up address answered as if it were a normal page.
+- The homepage title and description shown in search results can now be set from the Landing Page SEO fields.
+
+---
+
 ## [2026-12-08] v1.93.0 — Public status page shows active incidents only
 
 ### Changed
