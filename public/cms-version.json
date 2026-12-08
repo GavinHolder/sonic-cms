@@ -1,13 +1,16 @@
 {
-  "version": "1.93.1",
+  "version": "1.93.2",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-08",
   "changelog": {
     "features": [],
     "bugfixes": [
-      "Search engines: admin pages and internal test pages can no longer be indexed",
-      "Unknown page addresses now return a proper 404 (page not found) instead of a normal page",
-      "Homepage: the title and description shown in search results can be set from the Landing Page SEO fields"
+      "Sitemap: now lists the coverage, network status and policies pages while they are switched on",
+      "Page-not-found pages now send search engines a single noindex signal instead of two conflicting ones",
+      "The real company name is in the page HTML from the first response, not a placeholder",
+      "Gallery page: has a full title and a canonical address",
+      "SEO score: no longer gives image-alt credit to pages with no images (scores may drop slightly)",
+      "Homepage canonical address is built without a double slash"
     ],
     "breaking": []
   }

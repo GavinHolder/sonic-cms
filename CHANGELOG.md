@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-08] v1.93.2 — Sitemap, page titles and SEO score fixes
+
+### Fixed
+- The sitemap now lists the coverage, network status and policies pages while they are switched on.
+- Page-not-found pages now send search engines a single noindex signal. Before, they sent two conflicting ones.
+- The real company name is in the page HTML from the first response, not a placeholder.
+- The gallery page has a full title and a canonical address.
+- The SEO score no longer gives image-alt credit to pages with no images. Scores may drop slightly.
+- The homepage canonical address is built without a double slash.
+
+---
+
 ## [2026-12-08] v1.93.1 — Search engine indexing fixes
 
 ### Fixed
