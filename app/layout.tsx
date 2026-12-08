@@ -211,7 +211,7 @@ export default async function RootLayout({
           <>
             <ScrollRestoration />
             <ClientLayout showNavigation={!isAdminRoute}>
-              {!isAdminRoute && <Navbar />}
+              {!isAdminRoute && <Navbar initialCompanyName={cmsSiteData?.companyName || undefined} />}
               {!isAdminRoute && <SiteNotice />}
               {isAdminRoute ? (
                 children

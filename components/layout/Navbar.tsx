@@ -111,7 +111,7 @@ function contrastTextColor(color: string): string {
   return lum > 0.6 ? "#0f111a" : "#ffffff";
 }
 
-export default function Navbar() {
+export default function Navbar({ initialCompanyName }: { initialCompanyName?: string } = {}) {
   const pathname = usePathname();
   // A hero renders transparently at the top of these routes. Broadened from just "/"
   // so the admin Preview page (which renders the same hero) also gets the
@@ -144,7 +144,7 @@ export default function Navbar() {
   const [ctaConfig, setCtaConfig]         = useState<NavbarCtaButton>(defaultNavbarConfig.cta);
   const [toolsOpen, setToolsOpen]         = useState(false);
   const [enabledFeatures, setEnabledFeatures] = useState<string[]>([]);
-  const [companyName, setCompanyName]     = useState("Your Company");
+  const [companyName, setCompanyName]     = useState(initialCompanyName || "Your Company");
   const [logoUrl, setLogoUrl]             = useState("");
   // Navbar-specific logo override + display size (Admin -> Navbar -> Logo). Was saved
   // correctly to NavbarConfig by that editor, but nothing here ever read logoSrc/
