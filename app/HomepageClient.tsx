@@ -7,7 +7,6 @@ import ServerSectionMarkup from "@/components/sections/ServerSectionMarkup";
 import type { SectionConfig } from "@/types/section";
 import { getSections } from "@/lib/section-manager";
 import { isHeroSectionType } from "@/lib/section-rules";
-import { isSafeForServerMarkup } from "@/lib/ssr-sections";
 /**
  * Homepage
  *
@@ -89,7 +88,7 @@ export default function HomepageClient({
             Inert in a browser; removed with the spinner. Only with initialSections. */}
         {initialSections ? (
           <ServerSectionMarkup>
-            {enabledSections.filter(isSafeForServerMarkup).map((section) => (
+            {enabledSections.map((section) => (
               <DynamicSection key={section.id} section={section} />
             ))}
           </ServerSectionMarkup>

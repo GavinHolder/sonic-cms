@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ssrSectionsEnabled, toServerSectionProps, isSafeForServerMarkup } from "@/lib/ssr-sections";
+import { ssrSectionsEnabled, toServerSectionProps, noscriptSafeHtml } from "@/lib/ssr-sections";
 
 describe("ssrSectionsEnabled", () => {
   it("is off when SSR_SECTIONS is unset, whatever the host or host list", () => {
@@ -102,21 +102,20 @@ describe("toServerSectionProps", () => {
   });
 });
 
-describe("isSafeForServerMarkup", () => {
-  it("accepts ordinary section data, including other raw HTML", () => {
-    expect(isSafeForServerMarkup({ id: "a", content: { html: "<h2>Hi</h2><script>1</script>" } })).toBe(true);
-    expect(isSafeForServerMarkup({})).toBe(true);
+describe("noscriptSafeHtml", () => {
+  it("returns ordinary markup unchanged, including other raw HTML and escaped text", () => {
+    const html = '<section id="a"><h2>Hi</h2><script>1</script><p>enable noscript mode</p></section>';
+    expect(noscriptSafeHtml(html)).toBe(html);
+    expect(noscriptSafeHtml("<p>&lt;/noscript&gt;</p>")).toBe("<p>&lt;/noscript&gt;</p>");
+    expect(noscriptSafeHtml("")).toBe("");
   });
 
-  it("rejects a section whose data mentions noscript anywhere, in any case", () => {
-    expect(isSafeForServerMarkup({ content: { html: "<noscript>x</noscript>" } })).toBe(false);
-    expect(isSafeForServerMarkup({ content: { deep: [{ html: "a</NoScript>b" }] } })).toBe(false);
-    expect(isSafeForServerMarkup({ content: { text: "enable noscript mode" } })).toBe(false);
-  });
-
-  it("rejects data that cannot be serialised", () => {
-    const loop: Record<string, unknown> = {};
-    loop.self = loop;
-    expect(isSafeForServerMarkup(loop)).toBe(false);
+  it("drops markup that contains a literal noscript end tag anywhere, in any case or spelling", () => {
+    expect(noscriptSafeHtml("<div><noscript>x</noscript></div>")).toBe("");
+    expect(noscriptSafeHtml("<div>a</NoScript>b</div>")).toBe("");
+    expect(noscriptSafeHtml("<div>a</noscript >b</div>")).toBe("");
+    expect(noscriptSafeHtml("<div>a</NOSCRIPT/>b</div>")).toBe("");
+    expect(noscriptSafeHtml("<div>a</noscript\n>b</div>")).toBe("");
+    expect(noscriptSafeHtml("<div>a</noscript")).toBe("");
   });
 });

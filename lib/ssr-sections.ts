@@ -7,8 +7,8 @@
  * 1. With SSR_SECTIONS unset, ssrSectionsEnabled is false for every host, so the
  *    pages pass no initial data and behave exactly as before the feature.
  * 2. Server props never contain draft content or disabled sections.
- * 3. A section whose own data contains the text "noscript" is never put into the
- *    server markup (it could close the <noscript> wrapper early in a browser).
+ * 3. Server markup whose finished HTML contains "</noscript" is never put into the
+ *    page (it would close the <noscript> wrapper early in a browser).
  */
 
 export interface SsrSectionsEnv {
@@ -72,15 +72,15 @@ export function toServerSectionProps<T extends { enabled?: boolean | null }>(row
 }
 
 /**
- * True when a section may be rendered inside the server-side <noscript> wrapper.
- * A browser with scripting on ends a <noscript> at the first literal "</noscript>",
- * so a section carrying that text in its own data (raw HTML blocks) is left out of
- * the server markup; it still renders normally once the page is running.
+ * The finished HTML of one section's server copy, or "" when it must be left out.
+ *
+ * A browser with scripting on reads <noscript> content as raw text that ends at the
+ * first literal "</noscript" (any case); everything after it would become live DOM.
+ * React escapes text and attributes, so this only appears when a section emits raw
+ * HTML (HTML blocks) or renders a <noscript> of its own. Checked on the OUTPUT, so
+ * it holds whatever the section's data looked like; the section still renders
+ * normally once the page is running.
  */
-export function isSafeForServerMarkup(section: unknown): boolean {
-  try {
-    return !/noscript/i.test(JSON.stringify(section) ?? "");
-  } catch {
-    return false;
-  }
+export function noscriptSafeHtml(html: string): string {
+  return /<\/noscript/i.test(html) ? "" : html;
 }

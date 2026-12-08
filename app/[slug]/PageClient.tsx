@@ -12,7 +12,6 @@ import VerificationModal from "@/components/VerificationModal";
 import { readRateLimitMessage } from "@/lib/form-rate-limit-message";
 import { useEmailCodeRequired } from "@/lib/hooks/useEmailCodeRequired";
 import ServerSectionMarkup from "@/components/sections/ServerSectionMarkup";
-import { isSafeForServerMarkup } from "@/lib/ssr-sections";
 import type { InitialFullPage } from "@/lib/server/ssr-page-data";
 
 const FlexibleSectionRenderer = dynamic(
@@ -122,7 +121,7 @@ export default function PageClient({
             Inert in a browser; removed with the spinner. Only with initialData. */}
         {initialData ? (
           <ServerSectionMarkup>
-            {initialData.sections.filter(isSafeForServerMarkup).map((section) => (
+            {initialData.sections.map((section) => (
               <DynamicSection key={section.id} section={section} />
             ))}
           </ServerSectionMarkup>

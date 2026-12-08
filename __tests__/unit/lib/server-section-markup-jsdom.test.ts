@@ -52,12 +52,15 @@ function Page({ withServerData }: { withServerData: boolean }) {
 function serverRender(withServerData: boolean): string {
   const g = globalThis as { __asServer?: boolean };
   g.__asServer = true;
+  // A server has no window: the markup copy is only produced there.
+  vi.stubGlobal("window", undefined);
   const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
   try {
     return renderToString(h(Page, { withServerData }));
   } finally {
     g.__asServer = false;
     spy.mockRestore();
+    vi.unstubAllGlobals();
   }
 }
 
