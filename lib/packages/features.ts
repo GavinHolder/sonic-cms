@@ -116,3 +116,82 @@ export function sanitizeFeatureRowsForSave(rows: FeatureRow[]): FeatureRow[] {
     }))
     .filter((r) => r.value !== "");
 }
+
+/**
+ * Feature limit — the pricing cards have room for MAX_NORMAL_FEATURES ordinary
+ * rows plus MAX_SPECIAL_FEATURES "Special" banner. These constants, and the two
+ * functions below, are the single source of truth: the admin editor and every
+ * API route that writes Package.features call them, nothing else repeats the
+ * numbers.
+ */
+export const MAX_NORMAL_FEATURES = 3;
+export const MAX_SPECIAL_FEATURES = 1;
+
+export const FEATURE_LIMIT_HELP = `Cards show up to ${MAX_NORMAL_FEATURES} features, plus one Special.`;
+
+export interface FeatureLimitState {
+  normalCount: number;
+  specialCount: number;
+  /** Another ordinary row may be added. */
+  canAddNormal: boolean;
+  /** A row may be switched to Special. */
+  canAddSpecial: boolean;
+  /** Plain-language description of what exceeds the limit, or null when within it. */
+  overLimitMessage: string | null;
+}
+
+/**
+ * Count rows exactly as given (blank rows included — the editor counts what the
+ * admin sees). A row is Special when `special === true`; a legacy plain string is
+ * always an ordinary row.
+ */
+export function featureLimitState(rows: readonly PackageFeatureEntry[]): FeatureLimitState {
+  let normalCount = 0;
+  let specialCount = 0;
+  for (const r of rows) {
+    if (typeof r !== "string" && r.special === true) specialCount++;
+    else normalCount++;
+  }
+  const problems: string[] = [];
+  if (normalCount > MAX_NORMAL_FEATURES) {
+    problems.push(`it has ${normalCount} features, and only the first ${MAX_NORMAL_FEATURES} are shown on the cards (remove ${normalCount - MAX_NORMAL_FEATURES})`);
+  }
+  if (specialCount > MAX_SPECIAL_FEATURES) {
+    problems.push(`it has ${specialCount} Special rows, and only ${MAX_SPECIAL_FEATURES} is allowed (remove or untick ${specialCount - MAX_SPECIAL_FEATURES})`);
+  }
+  return {
+    normalCount,
+    specialCount,
+    canAddNormal: normalCount < MAX_NORMAL_FEATURES,
+    canAddSpecial: specialCount < MAX_SPECIAL_FEATURES,
+    overLimitMessage: problems.length
+      ? `This package is over the limit: ${problems.join("; ")}.`
+      : null,
+  };
+}
+
+/**
+ * Why a row's Special switch must not be flipped, or null when it may be.
+ * Ticking needs a free Special slot; unticking turns the row into an ordinary
+ * one, so it needs a free ordinary slot.
+ */
+export function specialToggleBlockReason(state: FeatureLimitState, rowIsSpecial: boolean): string | null {
+  if (rowIsSpecial) {
+    return state.canAddNormal
+      ? null
+      : `Remove a feature first: unticking Special would make more than ${MAX_NORMAL_FEATURES} features.`;
+  }
+  return state.canAddSpecial ? null : "Another row is already the Special. Untick that one first.";
+}
+
+/**
+ * Validate a raw Package.features value at the API boundary. Returns a plain
+ * error message, or null when it is within the limit. Checks the list as it
+ * would be read back (parsePackageFeatures: blank rows dropped, legacy strings
+ * kept as ordinary rows); non-array input is stored as an empty list, so it passes.
+ */
+export function validateFeatureRows(raw: unknown): string | null {
+  const state = featureLimitState(parsePackageFeatures(raw));
+  if (!state.overLimitMessage) return null;
+  return `A package can have at most ${MAX_NORMAL_FEATURES} features plus ${MAX_SPECIAL_FEATURES} Special. ${state.overLimitMessage}`;
+}

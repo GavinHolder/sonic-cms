@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
 import prisma from "@/lib/prisma";
 import { clearOtherPopularInScope } from "@/lib/packages/popular";
+import { validateFeatureRows } from "@/lib/packages/features";
 
 // Create a package under a network.
 export async function POST(
@@ -15,6 +16,10 @@ export async function POST(
   const { name, price } = body;
   if (!name || !price) {
     return NextResponse.json({ error: "name and price are required" }, { status: 400 });
+  }
+  const featuresError = validateFeatureRows(body.features);
+  if (featuresError) {
+    return NextResponse.json({ error: featuresError }, { status: 400 });
   }
   const restrictedRegionIds: string[] = Array.isArray(body.restrictedRegionIds)
     ? body.restrictedRegionIds.filter((v: unknown) => typeof v === "string")

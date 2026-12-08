@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
 import prisma from "@/lib/prisma";
 import { clearOtherPopularInScope } from "@/lib/packages/popular";
+import { validateFeatureRows } from "@/lib/packages/features";
 
 export async function PUT(
   request: NextRequest,
@@ -11,6 +12,11 @@ export async function PUT(
   if (auth instanceof NextResponse) return auth;
   const { packageId } = await params;
   const body = await request.json();
+
+  const featuresError = body.features !== undefined ? validateFeatureRows(body.features) : null;
+  if (featuresError) {
+    return NextResponse.json({ error: featuresError }, { status: 400 });
+  }
 
   const current = await prisma.package.findUnique({
     where: { id: packageId },

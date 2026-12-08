@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useToast } from "@/components/admin/ToastProvider";
 import ConfirmDialog from "@/components/admin/ConfirmDialog";
 import ImageFieldWithUpload from "@/components/admin/ImageFieldWithUpload";
-import { toEditableFeatureRows, sanitizeFeatureRowsForSave, parsePackageFeatures, type FeatureRow } from "@/lib/packages/features";
+import { toEditableFeatureRows, sanitizeFeatureRowsForSave, parsePackageFeatures, featureLimitState, specialToggleBlockReason, validateFeatureRows, FEATURE_LIMIT_HELP, MAX_NORMAL_FEATURES, MAX_SPECIAL_FEATURES, type FeatureRow } from "@/lib/packages/features";
 import ScheduledChangesManager from "./ScheduledChangesManager";
 
 type Category = "FNO" | "WISP" | "WIRELESS" | "VOICE";
@@ -471,6 +471,12 @@ export default function NetworksManager() {
       }
     }
     const completeVariants = variants.filter((v) => v.term && v.price.trim());
+    // Variants are saved after the main package, so an over-limit variant must be
+    // caught before anything is written (same rule the API enforces).
+    for (const v of completeVariants) {
+      const variantError = v.features !== undefined ? validateFeatureRows(sanitizeFeatureRowsForSave(v.features)) : null;
+      if (variantError) { toast.error(`${v.term}: ${variantError}`); return; }
+    }
 
     const url = isNew
       ? `/api/networks/${networkId}/packages`
@@ -480,7 +486,11 @@ export default function NetworksManager() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) { toast.error("Save failed"); return; }
+    if (!res.ok) {
+      const err: { error?: string } | null = await res.json().catch(() => null);
+      toast.error(err?.error || "Save failed");
+      return;
+    }
     // The API authoritatively enforces "at most one Popular package per
     // networkId+productTypeId+term scope" (see lib/packages/popular.ts) and
     // reports back which sibling(s), if any, it had to unmark — surface that
@@ -1240,6 +1250,7 @@ export default function NetworksManager() {
                   {(pkgModal.termVariants || []).map((v, i) => {
                     const customized = v.features !== undefined;
                     const variantFeatures = toEditableFeatureRows(v.features ?? pkgModal.pkg.features ?? []);
+                    const variantLimit = featureLimitState(variantFeatures);
                     const updateVariant = (patch: Partial<{ term: string; price: string; features?: FeatureRow[] }>) => {
                       const next = [...(pkgModal.termVariants || [])];
                       next[i] = { ...next[i], ...patch };
@@ -1290,6 +1301,9 @@ export default function NetworksManager() {
                                   onChange={(e) => { const next = [...variantFeatures]; next[fi] = { ...next[fi], value: e.target.value }; updateVariant({ features: next }); }} />
                                 <div className="form-check form-switch text-nowrap flex-shrink-0" title="Render as a full-width callout banner (like &quot;Free Installation&quot;) instead of a normal feature row">
                                   <input className="form-check-input" type="checkbox" id={`vfeat-special-${fi}`} checked={f.special === true}
+                                    disabled={specialToggleBlockReason(variantLimit, f.special === true) !== null}
+                                    title={specialToggleBlockReason(variantLimit, f.special === true) ?? undefined}
+                                    aria-describedby={`vfeat-limit-help-${i}`}
                                     onChange={(e) => { const next = [...variantFeatures]; next[fi] = { ...next[fi], special: e.target.checked }; updateVariant({ features: next }); }} />
                                   <label className="form-check-label small text-muted" htmlFor={`vfeat-special-${fi}`}>Special</label>
                                 </div>
@@ -1300,9 +1314,18 @@ export default function NetworksManager() {
                               </div>
                             ))}
                             <button type="button" className="btn btn-sm btn-outline-secondary"
+                              disabled={!variantLimit.canAddNormal} aria-describedby={`vfeat-limit-help-${i}`}
                               onClick={() => updateVariant({ features: [...variantFeatures, { badge: null, value: "" }] })}>
                               <i className="bi bi-plus-lg me-1" />Add feature
                             </button>
+                            <div id={`vfeat-limit-help-${i}`} className="form-text">
+                              {FEATURE_LIMIT_HELP} {variantLimit.normalCount} of {MAX_NORMAL_FEATURES} features, {variantLimit.specialCount} of {MAX_SPECIAL_FEATURES} Special.
+                            </div>
+                            {variantLimit.overLimitMessage && (
+                              <div className="small text-danger mt-1" role="alert">
+                                <i className="bi bi-exclamation-triangle-fill me-1" aria-hidden="true" />Warning: {variantLimit.overLimitMessage} It cannot be saved until then.
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1329,6 +1352,7 @@ export default function NetworksManager() {
                   // now also assignable to a real badge type. See lib/packages/features.ts.
                   const rows = toEditableFeatureRows(pkgModal.pkg.features);
                   const setRows = (next: FeatureRow[]) => setPkgModal({ ...pkgModal, pkg: { ...pkgModal.pkg, features: next } });
+                  const limit = featureLimitState(rows);
                   return (
                     <div>
                       {rows.map((f, i) => (
@@ -1342,6 +1366,9 @@ export default function NetworksManager() {
                             onChange={(e) => { const next = [...rows]; next[i] = { ...next[i], value: e.target.value }; setRows(next); }} />
                           <div className="form-check form-switch text-nowrap flex-shrink-0" title="Render as a full-width callout banner (like &quot;Free Installation&quot;) instead of a normal feature row">
                             <input className="form-check-input" type="checkbox" id={`feat-special-${i}`} checked={f.special === true}
+                              disabled={specialToggleBlockReason(limit, f.special === true) !== null}
+                              title={specialToggleBlockReason(limit, f.special === true) ?? undefined}
+                              aria-describedby="feat-limit-help"
                               onChange={(e) => { const next = [...rows]; next[i] = { ...next[i], special: e.target.checked }; setRows(next); }} />
                             <label className="form-check-label small text-muted" htmlFor={`feat-special-${i}`}>Special</label>
                           </div>
@@ -1352,9 +1379,18 @@ export default function NetworksManager() {
                         </div>
                       ))}
                       <button type="button" className="btn btn-sm btn-outline-secondary"
+                        disabled={!limit.canAddNormal} aria-describedby="feat-limit-help"
                         onClick={() => setRows([...rows, { badge: null, value: "" }])}>
                         <i className="bi bi-plus-lg me-1" />Add feature
-                      </button></div>
+                      </button>
+                      <div id="feat-limit-help" className="form-text">
+                        {FEATURE_LIMIT_HELP} {limit.normalCount} of {MAX_NORMAL_FEATURES} features, {limit.specialCount} of {MAX_SPECIAL_FEATURES} Special.
+                      </div>
+                      {limit.overLimitMessage && (
+                        <div className="small text-danger mt-1" role="alert">
+                          <i className="bi bi-exclamation-triangle-fill me-1" aria-hidden="true" />Warning: {limit.overLimitMessage} It cannot be saved until then.
+                        </div>
+                      )}</div>
                   );
                 })()}
                   </div>
