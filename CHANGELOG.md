@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2026-12-08] v1.93.0 — Public status page shows active incidents only
+
+### Changed
+- The public status page now shows only what is active: current outages, and maintenance that is planned or under way. An outage or maintenance is gone from the page, and from every public answer (including its photos), the moment it is resolved or completed. There is no Resolved tab by default. This is the new default for every site.
+
+### Added
+- Navbar settings, Network Status Indicator: a switch "Show past incidents on the public status page". Switched on, the Resolved tab and resolved incidents come back exactly as before.
+- The existing days setting (1 to 30) controls how far back clients can see while the switch is on. Its saved value is kept while the switch is off.
+
+### Notes
+- The admin status page and Update history are unchanged: staff always see everything.
+- After the switch is changed, visitors see it within about a minute (the status answer is cached for 30 seconds).
+
+---
+
 ## [2026-12-08] v1.92.0 — Package features limited to what the cards show
 
 ### Added

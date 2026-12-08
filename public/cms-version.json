@@ -1,11 +1,12 @@
 {
-  "version": "1.92.0",
+  "version": "1.93.0",
   "upstreamVersion": "1.72.0",
   "date": "2026-12-08",
   "changelog": {
     "features": [
-      "Package editor: a package can hold one Special feature (the banner on the card) plus up to 3 other features, matching what the pricing cards show",
-      "Package editor: a counter and help text show how many features are used; the add button stops at the limit"
+      "Public status page: shows active outages and maintenance only by default; anything resolved or completed is gone from the page the moment it ends",
+      "Navbar settings: new switch \"Show past incidents on the public status page\" brings back the Resolved tab; the existing days setting (1 to 30) controls how far back clients can see",
+      "Admin Update history is unchanged: staff always see everything"
     ],
     "bugfixes": [],
     "breaking": []
