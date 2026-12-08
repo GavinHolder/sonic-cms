@@ -27,7 +27,8 @@ async function getEnabledPolicy(slug: string) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const [seoConfig, policy] = await Promise.all([fetchSeoConfig(), getEnabledPolicy(slug)]);
-  if (!policy) return buildMetadata(null, seoConfig);
+  // Same lookup the page uses to answer 404, so a missing policy never says "index".
+  if (!policy) return buildMetadata({ noindex: true }, seoConfig);
   return buildMetadata(
     {
       title: policy.title,

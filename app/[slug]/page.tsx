@@ -10,11 +10,15 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const [seoConfig, page] = await Promise.all([
+  const [seoConfig, page, isNotFound] = await Promise.all([
     fetchSeoConfig(),
     fetchPageSeo(slug),
+    isPublicSlugNotFound(slug),
   ]);
 
+  // A slug that renders the 404 page (same rule as the page below) must not also
+  // say "index": Next adds its own noindex, and the two would contradict.
+  if (isNotFound) return buildMetadata({ noindex: true }, seoConfig);
   if (!page) return buildMetadata(null, seoConfig);
   return buildMetadata({ ...page, slug }, seoConfig);
 }
