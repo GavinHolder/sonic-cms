@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
 import { fetchSeoConfig, buildMetadata } from "@/lib/metadata-generator";
+import { fetchPageSeo } from "@/lib/public-page-lookup";
 import HomepageClient from "@/app/HomepageClient";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const seoConfig = await fetchSeoConfig();
-  return buildMetadata({ title: "Home", slug: "" }, seoConfig);
+  // SEO fields come from the landing page row (slug "/"), read the same way as
+  // app/[slug]/page.tsx. No row or a failed lookup keeps the previous output.
+  const [seoConfig, page] = await Promise.all([
+    fetchSeoConfig(),
+    fetchPageSeo("/").catch(() => null),
+  ]);
+  return buildMetadata({ ...page, title: "Home", slug: "" }, seoConfig);
 }
 
 // The homepage renders the CMS section system (sections authored on slug "/"
