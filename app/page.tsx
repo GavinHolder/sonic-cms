@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { fetchSeoConfig, buildMetadata } from "@/lib/metadata-generator";
 import { fetchPageSeo } from "@/lib/public-page-lookup";
+import { guardHomepageSeo } from "@/lib/homepage-seo-rules";
 import HomepageClient from "@/app/HomepageClient";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -10,7 +11,13 @@ export async function generateMetadata(): Promise<Metadata> {
     fetchSeoConfig(),
     fetchPageSeo("/").catch(() => null),
   ]);
-  return buildMetadata({ ...page, title: "Home", slug: "" }, seoConfig);
+  // Homepage-only: drop an auto-filled non-root canonical and a doubled site-name suffix.
+  const guarded = guardHomepageSeo(
+    page,
+    seoConfig.siteName || "Your Company",
+    seoConfig.titleSeparator || "|",
+  );
+  return buildMetadata({ ...guarded, title: "Home", slug: "" }, seoConfig);
 }
 
 // The homepage renders the CMS section system (sections authored on slug "/"
