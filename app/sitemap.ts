@@ -3,6 +3,10 @@ export const dynamic = "force-dynamic";
 import type { MetadataRoute } from "next";
 import prisma from "@/lib/prisma";
 import { fetchSeoConfig } from "@/lib/metadata-generator";
+import { builtInSitemapPaths } from "@/lib/sitemap-routes";
+import { listCoverageAreaOptions } from "@/lib/coverage-areas";
+import { getNetworkStatus } from "@/lib/network-status-fetch";
+import { getPlugin } from "@/lib/plugins/registry";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const seoConfig = await fetchSeoConfig();
@@ -18,16 +22,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (!base) return [];
 
   // All published, indexable pages — including homepage slug "/"
-  const [pages, siteConfig] = await Promise.all([
+  // Each built-in route is asked with the same check the route itself uses to
+  // decide between rendering and 404. A failed lookup leaves that route out; a
+  // database failure never breaks the sitemap.
+  const [pages, siteConfig, coverage, networkStatus, policies] = await Promise.all([
     prisma.page.findMany({
       where: { status: "PUBLISHED", noindex: false },
       select: { slug: true, updatedAt: true },
       orderBy: { updatedAt: "desc" },
-    }),
+    }).catch(() => []),
     prisma.siteConfig.findUnique({
       where: { id: "singleton" },
       select: { homePage: true },
     }).catch(() => null),
+    listCoverageAreaOptions().then((o) => o.coverageEnabled).catch(() => false),
+    getNetworkStatus().then((r) => r.enabled).catch(() => false),
+    getPlugin("policies").then((p) => p?.enabled === true).catch(() => false),
   ]);
 
   // The page configured as homepage is served at "/" (middleware rewrite).
@@ -45,9 +55,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     };
   });
 
+  const builtInEntries: MetadataRoute.Sitemap = builtInSitemapPaths({ coverage, networkStatus, policies }).map((p) => ({
+    url: `${base}/${p}`,
+    changeFrequency: "monthly",
+    priority: 0.6,
+  }));
+
   // Defensive dedupe — keeps the first (highest-priority) entry per URL
   const seen = new Set<string>();
-  return dbEntries.filter((e) => {
+  return [...dbEntries, ...builtInEntries].filter((e) => {
     if (seen.has(e.url)) return false;
     seen.add(e.url);
     return true;
