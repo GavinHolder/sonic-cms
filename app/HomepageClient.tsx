@@ -45,14 +45,14 @@ export default function HomepageClient({
 
   // Load sections from database API
   useEffect(() => {
-    // Server already supplied the sections: skip the fetch and swap the spinner for
-    // the real tree, which mounts fresh in the browser exactly as after a fetch.
-    if (initialSections) {
-      setSections(initialSections);
-      setLoading(false);
-      return;
-    }
     async function loadSections() {
+      // Server already supplied the sections: skip the fetch and swap the spinner for
+      // the real tree, which mounts fresh in the browser exactly as after a fetch.
+      if (initialSections) {
+        setSections(initialSections);
+        setLoading(false);
+        return;
+      }
       try {
         const loadedSections = await getSections("/");
         setSections(loadedSections);
