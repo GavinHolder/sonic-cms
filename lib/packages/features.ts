@@ -118,80 +118,84 @@ export function sanitizeFeatureRowsForSave(rows: FeatureRow[]): FeatureRow[] {
 }
 
 /**
- * Feature limit — the pricing cards have room for MAX_NORMAL_FEATURES ordinary
- * rows plus MAX_SPECIAL_FEATURES "Special" banner. These constants, and the two
- * functions below, are the single source of truth: the admin editor and every
- * API route that writes Package.features call them, nothing else repeats the
- * numbers.
+ * Feature limit — mirrors how the pricing card template splits a package's
+ * features (its `splitFeats`): walking the rows in order, the FIRST row that is
+ * flagged Special, or whose text mentions "free install" (legacy rows), becomes
+ * the banner; every other row — including any further Special-flagged one — is
+ * an ordinary "card feature", and the card has room for MAX_CARD_FEATURES of
+ * those. The constant and functions below are the single source of truth: the
+ * admin editor and every API route that writes Package.features call them.
  */
-export const MAX_NORMAL_FEATURES = 3;
-export const MAX_SPECIAL_FEATURES = 1;
+export const MAX_CARD_FEATURES = 3;
 
-export const FEATURE_LIMIT_HELP = `Cards show up to ${MAX_NORMAL_FEATURES} features, plus one Special.`;
+export const FEATURE_LIMIT_HELP = `Cards show the first Special as a banner, plus up to ${MAX_CARD_FEATURES} other features.`;
+export const FEATURE_MULTI_SPECIAL_NOTE = "Only the first Special is shown as the banner; the others show as normal features.";
 
-export interface FeatureLimitState {
-  normalCount: number;
-  specialCount: number;
-  /** Another ordinary row may be added. */
-  canAddNormal: boolean;
-  /** A row may be switched to Special. */
-  canAddSpecial: boolean;
-  /** Plain-language description of what exceeds the limit, or null when within it. */
-  overLimitMessage: string | null;
+function isBannerCandidate(e: PackageFeatureEntry): boolean {
+  if (typeof e === "string") return /free\s*install/i.test(e);
+  return !!e.special || /free\s*install/i.test(`${e.badge ?? ""} ${e.value}`);
 }
 
-/**
- * Count rows exactly as given (blank rows included — the editor counts what the
- * admin sees). A row is Special when `special === true`; a legacy plain string is
- * always an ordinary row.
- */
-export function featureLimitState(rows: readonly PackageFeatureEntry[]): FeatureLimitState {
-  let normalCount = 0;
-  let specialCount = 0;
-  for (const r of rows) {
-    if (typeof r !== "string" && r.special === true) specialCount++;
-    else normalCount++;
-  }
-  const problems: string[] = [];
-  if (normalCount > MAX_NORMAL_FEATURES) {
-    problems.push(`it has ${normalCount} features, and only the first ${MAX_NORMAL_FEATURES} are shown on the cards (remove ${normalCount - MAX_NORMAL_FEATURES})`);
-  }
-  if (specialCount > MAX_SPECIAL_FEATURES) {
-    problems.push(`it has ${specialCount} Special rows, and only ${MAX_SPECIAL_FEATURES} is allowed (remove or untick ${specialCount - MAX_SPECIAL_FEATURES})`);
-  }
+/** Split rows the way the card does: the first banner candidate, and the rest. */
+export function splitCardFeatures<T extends PackageFeatureEntry>(rows: readonly T[]): { banner: T | null; cardFeatures: T[] } {
+  const bannerIndex = rows.findIndex(isBannerCandidate);
   return {
-    normalCount,
-    specialCount,
-    canAddNormal: normalCount < MAX_NORMAL_FEATURES,
-    canAddSpecial: specialCount < MAX_SPECIAL_FEATURES,
-    overLimitMessage: problems.length
-      ? `This package is over the limit: ${problems.join("; ")}.`
-      : null,
+    banner: bannerIndex === -1 ? null : rows[bannerIndex],
+    cardFeatures: rows.filter((_, i) => i !== bannerIndex),
   };
 }
 
-/**
- * Why a row's Special switch must not be flipped, or null when it may be.
- * Ticking needs a free Special slot; unticking turns the row into an ordinary
- * one, so it needs a free ordinary slot.
- */
-export function specialToggleBlockReason(state: FeatureLimitState, rowIsSpecial: boolean): string | null {
-  if (rowIsSpecial) {
-    return state.canAddNormal
-      ? null
-      : `Remove a feature first: unticking Special would make more than ${MAX_NORMAL_FEATURES} features.`;
-  }
-  return state.canAddSpecial ? null : "Another row is already the Special. Untick that one first.";
+export interface FeatureLimitState {
+  /** Rows the card renders as ordinary features (everything except the banner). */
+  cardFeatureCount: number;
+  hasBanner: boolean;
+  /** Rows carrying the Special flag (only the first banner candidate is the banner). */
+  specialFlagCount: number;
+  /** Room for one more row: a card feature, or — when the card features are full
+   * but there is no banner yet — one row for the admin to tick as Special. */
+  canAdd: boolean;
+  /** Plain-language description of the overflow, or null when within the limit. */
+  overLimitMessage: string | null;
+}
+
+/** Counts rows exactly as given — pass sanitized rows to ignore blank ones. */
+export function featureLimitState(rows: readonly PackageFeatureEntry[]): FeatureLimitState {
+  const { banner, cardFeatures } = splitCardFeatures(rows);
+  const cardFeatureCount = cardFeatures.length;
+  const hasBanner = banner !== null;
+  return {
+    cardFeatureCount,
+    hasBanner,
+    specialFlagCount: rows.filter((r) => typeof r !== "string" && !!r.special).length,
+    canAdd: cardFeatureCount < MAX_CARD_FEATURES || (cardFeatureCount === MAX_CARD_FEATURES && !hasBanner),
+    overLimitMessage:
+      cardFeatureCount > MAX_CARD_FEATURES
+        ? `Only the first ${MAX_CARD_FEATURES} features are shown on the cards. This list has ${cardFeatureCount}: remove ${cardFeatureCount - MAX_CARD_FEATURES} before adding more.`
+        : null,
+  };
 }
 
 /**
  * Validate a raw Package.features value at the API boundary. Returns a plain
  * error message, or null when it is within the limit. Checks the list as it
  * would be read back (parsePackageFeatures: blank rows dropped, legacy strings
- * kept as ordinary rows); non-array input is stored as an empty list, so it passes.
+ * kept); non-array input is stored as an empty list, so it passes.
  */
 export function validateFeatureRows(raw: unknown): string | null {
   const state = featureLimitState(parsePackageFeatures(raw));
   if (!state.overLimitMessage) return null;
-  return `A package can have at most ${MAX_NORMAL_FEATURES} features plus ${MAX_SPECIAL_FEATURES} Special. ${state.overLimitMessage}`;
+  return `A package can have at most ${MAX_CARD_FEATURES} features plus one Special banner. ${state.overLimitMessage}`;
+}
+
+/**
+ * Validate an edit of an EXISTING package's features. Same as validateFeatureRows,
+ * except a list that was already over the limit when stored may be re-saved
+ * unchanged or reduced — only making it worse (more card features than stored)
+ * is rejected, so packages saved before the limit existed stay editable.
+ */
+export function validateFeatureRowsUpdate(incoming: unknown, stored: unknown): string | null {
+  const error = validateFeatureRows(incoming);
+  if (!error) return null;
+  const count = (raw: unknown) => featureLimitState(parsePackageFeatures(raw)).cardFeatureCount;
+  return count(incoming) > count(stored) ? error : null;
 }

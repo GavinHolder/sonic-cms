@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
 import prisma from "@/lib/prisma";
-import { validateFeatureRows } from "@/lib/packages/features";
+import { validateFeatureRows, validateFeatureRowsUpdate } from "@/lib/packages/features";
 
 // GET: list every scheduled change (all statuses) for the admin's history/pending view.
 export async function GET(request: NextRequest) {
@@ -88,7 +88,11 @@ export async function POST(request: NextRequest) {
   if (!body.createData || !body.createData.networkId || !body.createData.name || body.createData.price == null) {
     return NextResponse.json({ error: "createData (with networkId, name, price) is required for REPLACE" }, { status: 400 });
   }
-  const featuresError = validateFeatureRows(body.createData.features);
+  // Same grandfathering as editing the package directly: not worse than what it replaces.
+  const replaced = await prisma.package.findUnique({ where: { id: body.packageId }, select: { features: true } });
+  const featuresError = replaced
+    ? validateFeatureRowsUpdate(body.createData.features, replaced.features)
+    : validateFeatureRows(body.createData.features);
   if (featuresError) return NextResponse.json({ error: featuresError }, { status: 400 });
   const change = await prisma.scheduledPackageChange.create({
     data: { type: "REPLACE", scheduledAt, packageId: body.packageId, createData: body.createData, note: note || null },

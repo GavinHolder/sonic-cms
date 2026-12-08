@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-middleware";
 import prisma from "@/lib/prisma";
 import { clearOtherPopularInScope } from "@/lib/packages/popular";
-import { validateFeatureRows } from "@/lib/packages/features";
+import { validateFeatureRowsUpdate } from "@/lib/packages/features";
 
 export async function PUT(
   request: NextRequest,
@@ -13,17 +13,17 @@ export async function PUT(
   const { packageId } = await params;
   const body = await request.json();
 
-  const featuresError = body.features !== undefined ? validateFeatureRows(body.features) : null;
-  if (featuresError) {
-    return NextResponse.json({ error: featuresError }, { status: 400 });
-  }
-
   const current = await prisma.package.findUnique({
     where: { id: packageId },
-    select: { networkId: true, productTypeId: true, term: true },
+    select: { networkId: true, productTypeId: true, term: true, features: true },
   });
   if (!current) {
     return NextResponse.json({ error: "Package not found" }, { status: 404 });
+  }
+  // A list already over the limit when stored may be re-saved unchanged or reduced.
+  const featuresError = body.features !== undefined ? validateFeatureRowsUpdate(body.features, current.features) : null;
+  if (featuresError) {
+    return NextResponse.json({ error: featuresError }, { status: 400 });
   }
 
   const data = {
