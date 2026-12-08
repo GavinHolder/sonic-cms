@@ -27,16 +27,42 @@ import { noscriptSafeHtml } from "@/lib/ssr-sections";
  * <noscript>. The page's render sees one element with text in it, nothing that can
  * suspend, so nothing can be sent outside the wrapper.
  *
+ * WHAT THE SEPARATE RENDER IS, AND IS NOT (measured, not assumed):
+ * In the production server build, `react-dom/server` is bundled with ITS OWN copy of
+ * React, while the section components (and this file) use Next's vendored React. So
+ * the nested render walks the tree and writes the string with one copy, but every
+ * hook and every react-dom call a section makes belongs to the other copy — which is,
+ * at that moment, in the middle of the OUTER page render. The separation therefore
+ * covers the OUTPUT (what is written, and that nothing can stream) but not the hooks:
+ * - Hooks (useState, useMemo, useRef, useContext, useId, use) are served by the outer
+ *   render, as if this component had called them itself.
+ * - React context provided ABOVE this component IS visible to the sections.
+ * - `identifierPrefix` is not honoured: useId values come from the outer render.
+ *   Harmless: they stay unique and the copy is inert text in a browser.
+ * - Resource hints a section requests while rendering (react-dom preinit / preload /
+ *   preconnect / prefetchDNS, or next/image `priority`) ESCAPE the string: they are
+ *   hoisted into the real page's <head> for every visitor, a render-blocking
+ *   stylesheet included. This also happens with a single copy of React, and nothing
+ *   in this file can prevent it.
+ * Reproduced with two real copies of React in
+ * __tests__/unit/lib/server-section-markup-dual-react.test.ts.
+ *
  * ASSUMPTIONS:
- * 1. The sections do not read React context from above this component (router,
- *    providers): the separate render does not carry it. A section that needs it
- *    throws and is left out of the copy; the live page is unaffected.
- * 2. Resource hints a section requests while rendering (react-dom preinit/preload)
- *    are not guaranteed to stay in the string, so renderers must not request them
- *    on the server (see the font hints in HeroCarousel / CTAFooter).
+ * 1. Section renderers request NO resource hint during a server render. The rule is
+ *    `if (typeof window !== "undefined") { preconnect(...); preinit(...); }` (see the
+ *    font hints in HeroCarousel / CTAFooter), enforced in CI for components/sections
+ *    and components/layout by __tests__/unit/lib/section-resource-hints-guard.test.ts.
+ * 2. Sections do not depend on context from above this component being ABSENT. It is
+ *    present on the server (see above); a section that needs a provider which is not
+ *    there throws and is left out of the copy, and the live page is unaffected.
+ * 3. A section's hooks are safe to run once, on the server, inside the outer render:
+ *    no state is kept and effects never run here.
  *
  * FAILURE MODES:
- * - A section throws or suspends on the server → that section is absent from the copy.
+ * - A section throws or suspends on the server → that section is absent from the
+ *   copy; the other sections and the rest of the page render normally.
+ * - A section requests an unguarded resource hint → a <link> appears in the real page
+ *   <head> (assumption 1). Caught by the CI check, not at runtime.
  * - A section's finished HTML contains "</noscript" → that section is absent
  *   (noscriptSafeHtml), so the wrapper can never be closed early.
  * - The server renderer cannot be loaded → the copy is empty; the page still works.
@@ -68,6 +94,7 @@ function renderCopyHtml(children: ReactNode): string {
     .map((child, index) => {
       try {
         // Own Suspense boundary: a section that throws or suspends renders as nothing.
+        // (identifierPrefix only applies if the nested render serves useId itself; see the header.)
         return noscriptSafeHtml(
           renderToStaticMarkup(createElement(Suspense, { fallback: null }, child), {
             identifierPrefix: `ssr${index}-`,
