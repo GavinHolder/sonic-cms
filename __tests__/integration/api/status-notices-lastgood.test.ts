@@ -24,6 +24,17 @@ const STORE_ERROR = { name: 'NoticeStoreError' }
 const realSetTimeout = setTimeout
 /** Let real file reads finish while the timers are faked. */
 const io = () => new Promise<void>((resolve) => realSetTimeout(resolve, 60))
+/**
+ * Waits, on the real clock, until real file I/O has got as far as `ready` says — rather than
+ * guessing that 60 ms is enough. On a busy machine a file read can take longer than that, and a
+ * fake clock advanced before the code has started its timer never fires that timer.
+ */
+async function until(ready: () => boolean, what: string): Promise<void> {
+  for (let tries = 0; tries < 1000 && !ready(); tries++) await new Promise<void>((resolve) => realSetTimeout(resolve, 10))
+  if (!ready()) throw new Error(`still waiting for ${what}`)
+}
+/** The read has finished looking for a last good copy on disk and started its wait on the import. */
+const waitStarted = () => until(() => vi.getTimerCount() > 0, 'the read to start waiting on the import')
 const queries = () => fakeDb.calls.filter((c) => c === 'statusNotice.findMany').length
 
 let root: string
@@ -210,11 +221,11 @@ describe('waiting on the import', () => {
     vi.spyOn(fakeDb.client.systemSettings, 'findUnique').mockImplementation(() => new Promise<null>(() => undefined))
     let answer: Notice[] | null = null
     void readStatusNotices().then((notices) => { answer = notices })
-    await io()
+    await waitStarted()
     await vi.advanceTimersByTimeAsync(200)
     expect(answer).toBeNull()
     await vi.advanceTimersByTimeAsync(100)
-    await io()
+    await until(() => answer !== null, 'the read to answer')
     expect((answer as Notice[] | null)?.map((n) => n.id)).toEqual([a.id])
   })
 
@@ -224,12 +235,12 @@ describe('waiting on the import', () => {
     vi.spyOn(fakeDb.client.systemSettings, 'findUnique').mockImplementation(() => new Promise<null>(() => undefined))
     let answer: Notice[] | null = null
     void readStatusNotices().then((notices) => { answer = notices })
-    await io()
+    await waitStarted()
     await vi.advanceTimersByTimeAsync(1_900)
     await io()
     expect(answer).toBeNull()
     await vi.advanceTimersByTimeAsync(200)
-    await io()
+    await until(() => answer !== null, 'the read to answer')
     expect((answer as Notice[] | null)?.map((n) => n.id)).toEqual(['n1'])
   })
 

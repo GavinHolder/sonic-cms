@@ -215,6 +215,37 @@ const text = (id: string): Block => ({
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * A duplicate POST that the test holds open and answers when it chooses.
+ *
+ * "Mid-POST" used to be two real timers racing (a 30 ms fetch against a 5 ms pause, or a 25 ms
+ * pause aimed between two 20 ms fetches). Each timer counts from the moment it is created, so a
+ * busy machine that stalls the thread between creating them reverses the order: the POSTs answer
+ * first, the "mid-POST" change lands after the work is done, and the guard under test never runs.
+ * Held open, the POST is in flight exactly when the test says it is.
+ */
+function heldFetch() {
+  const inFlight: Array<() => void> = []
+  let made = 0
+  const fetchImpl = async (): Promise<Response> => {
+    made++
+    await new Promise<void>((answer) => inFlight.push(answer))
+    return okFetch()()
+  }
+  /** Resolves once `count` POSTs have been made in all (so the latest one is in flight). */
+  const started = async (count: number) => {
+    for (let tries = 0; tries < 2000 && made < count; tries++) await tick(1)
+    expect(made).toBe(count)
+  }
+  /** The oldest POST still in flight gets its answer. */
+  const answer = () => {
+    const next = inFlight.shift()
+    if (!next) throw new Error('no POST is in flight')
+    next()
+  }
+  return { fetchImpl, started, answer }
+}
+
 describe('block-duplicate call sites — normal (non-racing) behavior after the F2 refactor', () => {
   it('_lyDuplicateBlock: success still inserts with a fresh voltId, one history push', async () => {
     const { ctx, log } = makeCtx(okFetch())
@@ -281,16 +312,18 @@ describe('block-duplicate call sites — normal (non-racing) behavior after the 
 
 describe('block-duplicate call sites — F2 race guard: breakpoint switch mid-POST', () => {
   it('_lyDuplicateBlock: switching breakpoint while the POST is in flight aborts — copy does NOT land on the new canvas', async () => {
-    const { ctx, log } = makeCtx(okFetch(30))
+    const held = heldFetch()
+    const { ctx, log } = makeCtx(held.fetchImpl)
     ctx.state.blocks = [volt('b1', 'orig')]
     ctx.state.nextId = 150
     const p = ctx._lyDuplicateBlock!('b1')
-    await tick(5)
+    await held.started(1)
     // Simulate setDevicePreview('mobile'): state.blocks replaced with a fresh
     // (empty) array, nextId rewound, breakpoint changed.
     ctx.state.blocks = []
     ctx.state.nextId = 1
     ctx.state.activeBreakpoint = 'mobile'
+    held.answer()
     await p
     expect(ctx.state.blocks.length).toBe(0)
     expect(log.history).toBe(0)
@@ -298,16 +331,18 @@ describe('block-duplicate call sites — F2 race guard: breakpoint switch mid-PO
   })
 
   it('mttDuplicate: switching breakpoint while the POST is in flight aborts — copy does NOT land on the new canvas', async () => {
-    const { ctx, log } = makeCtx(okFetch(30))
+    const held = heldFetch()
+    const { ctx, log } = makeCtx(held.fetchImpl)
     ctx.state.blocks = [volt('b1', 'orig')]
     ctx.state.selectedBlockId = 'b1'
     ctx.state.nextId = 150
     const p = ctx.mttDuplicate!()
-    await tick(5)
+    await held.started(1)
     ctx.state.blocks = []
     ctx.state.nextId = 1
     ctx.state.activeBreakpoint = 'mobile'
     ctx.state.selectedBlockId = null
+    held.answer()
     await p
     expect(ctx.state.blocks.length).toBe(0)
     expect(log.history).toBe(0)
@@ -315,16 +350,21 @@ describe('block-duplicate call sites — F2 race guard: breakpoint switch mid-PO
   })
 
   it('pasteBpClipboard: switching breakpoint mid-loop (between item 1 and item 2) aborts — nothing inserted on either canvas', async () => {
-    const { ctx, log } = makeCtx(okFetch(20))
+    const held = heldFetch()
+    const { ctx, log } = makeCtx(held.fetchImpl)
     const desktopBlocks = ctx.state.blocks
     ctx.__setClip!({ kind: 'blocks', sourceCanvasW: 1440, items: [volt('v1', 'a'), volt('v2', 'b')] })
     const p = ctx.pasteBpClipboard!()
-    // First item's 20ms fetch resolves ~20ms in; switch breakpoint while the
-    // SECOND item's fetch is in flight.
-    await tick(25)
+    // The first item's POST answers; switch breakpoint while the SECOND
+    // item's POST is in flight.
+    await held.started(1)
+    held.answer()
+    await held.started(2)
     ctx.state.blocks = []
     ctx.state.activeBreakpoint = 'tablet'
+    held.answer()
     await p
+    expect(log.fetches).toHaveLength(2)
     expect(ctx.state.blocks.length).toBe(0)
     expect(desktopBlocks.length).toBe(0)
     expect(log.history).toBe(0)
@@ -334,17 +374,19 @@ describe('block-duplicate call sites — F2 race guard: breakpoint switch mid-PO
 
 describe('block-duplicate call sites — F2 race guard: undo mid-POST (nextId rewind / id collision)', () => {
   it('mttDuplicate: undo mid-POST aborts the in-flight duplicate, and a later duplicate mints no colliding id', async () => {
-    const { ctx } = makeCtx(okFetch(30))
+    const held = heldFetch()
+    const { ctx } = makeCtx(held.fetchImpl)
     ctx.state.blocks = [volt('b1', 'orig')]
     ctx.state.selectedBlockId = 'b1'
     ctx.state.nextId = 148
     const p = ctx.mttDuplicate!()
-    await tick(5)
+    await held.started(1)
     // Simulate undo: applySnapshot replaces state.blocks with a NEW array
     // (same-looking content) and rewinds nextId back to what it was when the
     // snapshot was taken.
     ctx.state.blocks = [volt('b1', 'orig')]
     ctx.state.nextId = 148
+    held.answer()
     await p
     expect(ctx.state.blocks.length).toBe(1)
     // A subsequent duplicate must not collide with whatever id the aborted
@@ -357,13 +399,15 @@ describe('block-duplicate call sites — F2 race guard: undo mid-POST (nextId re
   })
 
   it('_lyDuplicateBlock: undo mid-POST aborts the in-flight duplicate, and a later duplicate mints no colliding id', async () => {
-    const { ctx } = makeCtx(okFetch(30))
+    const held = heldFetch()
+    const { ctx } = makeCtx(held.fetchImpl)
     ctx.state.blocks = [volt('b1', 'orig')]
     ctx.state.nextId = 148
     const p = ctx._lyDuplicateBlock!('b1')
-    await tick(5)
+    await held.started(1)
     ctx.state.blocks = [volt('b1', 'orig')]
     ctx.state.nextId = 148
+    held.answer()
     await p
     expect(ctx.state.blocks.length).toBe(1)
     ctx.state.blocks.push(text('b0'))
@@ -571,13 +615,15 @@ describe('onCanvasDrop — Volt Library drag-drop independence (2026-09-30)', ()
   })
 
   it('breakpoint switch mid-POST aborts the drop — block does not land on the new canvas', async () => {
-    const { ctx, log } = makeDropCtx(okFetch(30))
+    const held = heldFetch()
+    const { ctx, log } = makeDropCtx(held.fetchImpl)
     ctx.state.dragSource = libVolt('lib-design-4')
     const p = ctx.onCanvasDrop!(dropEvent())
-    await tick(5)
+    await held.started(1)
     // Simulate setDevicePreview('mobile'): state.blocks replaced, breakpoint changed.
     ctx.state.blocks = []
     ctx.state.activeBreakpoint = 'mobile'
+    held.answer()
     await p
     expect(ctx.state.blocks.length).toBe(0)
     expect(log.history).toBe(0)

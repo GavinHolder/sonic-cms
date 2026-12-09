@@ -222,7 +222,10 @@ describe('reading notices — before the import marker exists (cutover window)',
     vi.spyOn(fakeDb.client.systemSettings, 'findUnique').mockImplementation(() => new Promise<null>(() => undefined))
     const pending = readStatusNotices()
     // The read first looks on disk for a saved last good copy (real file access), then starts its 2 seconds.
-    await new Promise<void>((resolve) => realSetTimeout(resolve, 60))
+    // Wait on the real clock until that timer exists: a fixed pause is too short on a busy machine,
+    // and a fake clock advanced before the timer starts never fires it.
+    for (let tries = 0; tries < 1000 && vi.getTimerCount() === 0; tries++) await new Promise<void>((resolve) => realSetTimeout(resolve, 10))
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
     await vi.advanceTimersByTimeAsync(2_100)
     expect((await pending).map((n) => n.id)).toEqual(['n1'])
   })

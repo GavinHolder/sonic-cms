@@ -29,6 +29,7 @@ import {
   WEBM,
   XML_SVG,
 } from '../../helpers/media-fixtures'
+import { bestTimeMs } from '../../helpers/best-time'
 
 describe('sniffMediaType — real files', () => {
   it('recognises real PNG, JPEG, WebP and GIF bytes', async () => {
@@ -310,10 +311,11 @@ describe('classifyUpload', () => {
 
 describe('looksLikeSvg — linear time on hostile input', () => {
   const enc = (text: string) => new TextEncoder().encode(text)
+  // Fastest of a few runs: a busy machine only adds time, backtracking is slow every time.
   const timed = (bytes: Uint8Array) => {
-    const start = performance.now()
-    const result = looksLikeSvg(bytes)
-    return { result, ms: performance.now() - start }
+    let result: boolean | undefined
+    const ms = bestTimeMs(() => { result = looksLikeSvg(bytes) }, 50)
+    return { result, ms }
   }
 
   const hostile: Array<[string, Uint8Array]> = [

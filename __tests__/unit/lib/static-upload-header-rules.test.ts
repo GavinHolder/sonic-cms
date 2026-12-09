@@ -9,6 +9,7 @@ import {
   staticUploadHeaderRules,
   type HeaderRule,
 } from '@/lib/media/serve-headers'
+import { bestTimeMs } from '../../helpers/best-time'
 
 // Files under public/uploads and public/images/uploads that exist when the server starts are
 // served by Next's static handler, so their protective headers come from next.config.ts
@@ -246,9 +247,9 @@ describe('upload header rules — which URLs get which headers', () => {
     ]
     for (const match of matchers) match('/uploads/warm.png')
     for (const path of paths) {
-      const start = performance.now()
-      for (const match of matchers) match(path)
-      expect(performance.now() - start, path.slice(0, 24)).toBeLessThan(50)
+      // Fastest of a few runs: a busy machine only adds time, backtracking is slow every time.
+      const ms = bestTimeMs(() => { for (const match of matchers) match(path) }, 50)
+      expect(ms, path.slice(0, 24)).toBeLessThan(50)
     }
   })
 
